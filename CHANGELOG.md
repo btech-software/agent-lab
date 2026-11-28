@@ -2,6 +2,43 @@
 
 <!-- version list -->
 
+## v1.18.0 (2026-11-28)
+
+### Bug Fixes
+
+- Adjusts for simulation ([#445](https://github.com/btech-software/agent-lab/pull/445),
+  [`6cae637`](https://github.com/btech-software/agent-lab/commit/6cae6372b7cea98ebafc049b1fd96920b32ac518))
+
+- Adjusts simulations 1 ([#445](https://github.com/btech-software/agent-lab/pull/445),
+  [`6cae637`](https://github.com/btech-software/agent-lab/commit/6cae6372b7cea98ebafc049b1fd96920b32ac518))
+
+- Removes gen plans ([#445](https://github.com/btech-software/agent-lab/pull/445),
+  [`6cae637`](https://github.com/btech-software/agent-lab/commit/6cae6372b7cea98ebafc049b1fd96920b32ac518))
+
+- Simulation environment fixed ([#445](https://github.com/btech-software/agent-lab/pull/445),
+  [`6cae637`](https://github.com/btech-software/agent-lab/commit/6cae6372b7cea98ebafc049b1fd96920b32ac518))
+
+- Sonar issues implemented ([#445](https://github.com/btech-software/agent-lab/pull/445),
+  [`6cae637`](https://github.com/btech-software/agent-lab/commit/6cae6372b7cea98ebafc049b1fd96920b32ac518))
+
+- Toggles env credential, safer env ([#445](https://github.com/btech-software/agent-lab/pull/445),
+  [`6cae637`](https://github.com/btech-software/agent-lab/commit/6cae6372b7cea98ebafc049b1fd96920b32ac518))
+
+### Features
+
+- Fall back to function calling when response_format is unsupported
+  ([#445](https://github.com/btech-software/agent-lab/pull/445),
+  [`6cae637`](https://github.com/btech-software/agent-lab/commit/6cae6372b7cea98ebafc049b1fd96920b32ac518))
+
+- Report browser tool failures to the calling agent
+  ([#445](https://github.com/btech-software/agent-lab/pull/445),
+  [`6cae637`](https://github.com/btech-software/agent-lab/commit/6cae6372b7cea98ebafc049b1fd96920b32ac518))
+
+- Surface language model provider errors as 502/504
+  ([#445](https://github.com/btech-software/agent-lab/pull/445),
+  [`6cae637`](https://github.com/btech-software/agent-lab/commit/6cae6372b7cea98ebafc049b1fd96920b32ac518))
+
+
 ## v1.17.13 (2026-11-27)
 
 ### Bug Fixes
