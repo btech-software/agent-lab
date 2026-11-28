@@ -269,7 +269,8 @@ class TestLoggingMiddlewareRedaction:
             )
 
         logged = caplog.text
-        assert "Request headers" in logged and "Response headers" in logged
+        assert "Request headers" in logged
+        assert "Response headers" in logged
         assert "TOPSECRET-TOKEN-123" not in logged
         assert "COOKIE-SECRET" not in logged
         assert "visible" in logged

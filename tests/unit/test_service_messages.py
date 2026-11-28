@@ -12,6 +12,7 @@ from agent_lab.domain.exceptions.base import (
 )
 from agent_lab.domain.models import Agent, Message
 from agent_lab.domain.repositories.agents import AgentNotFoundError
+from agent_lab.interface.api.messages.schema import MessageExpanded
 from agent_lab.services.agent_types.base import run_agent
 from agent_lab.services.messages import MessageService
 
@@ -189,7 +190,8 @@ class TestPostMessageEndpoint:
             user=None,
         )
 
-        assert threads and threads[0] is not threading.current_thread()
+        assert threads
+        assert threads[0] is not threading.current_thread()
 
 
 class TestAgentRunLimiter:
@@ -238,8 +240,9 @@ class TestRunAgentProviderErrors:
             body={"error": {"message": "response_format not supported"}},
         )
 
+        agent = self._agent(error)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(error), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.status_code == 502
         assert (
@@ -251,8 +254,9 @@ class TestRunAgentProviderErrors:
     async def test_connection_error_becomes_502(self):
         error = openai.APIConnectionError(request=self._request())
 
+        agent = self._agent(error)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(error), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.status_code == 502
         assert info.value.detail.startswith("Language model provider error: ")
@@ -261,8 +265,9 @@ class TestRunAgentProviderErrors:
     async def test_timeout_becomes_504(self):
         error = openai.APITimeoutError(request=self._request())
 
+        agent = self._agent(error)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(error), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.status_code == 504
 
@@ -274,8 +279,9 @@ class TestRunAgentProviderErrors:
             body={"error": {"message": "rate limited"}},
         )
 
+        agent = self._agent(error)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(error), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.status_code == 502
         assert "(429)" in info.value.detail
@@ -285,8 +291,9 @@ class TestRunAgentProviderErrors:
     async def test_anthropic_timeout_becomes_504(self):
         error = anthropic.APITimeoutError(request=self._request())
 
+        agent = self._agent(error)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(error), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.status_code == 504
 
@@ -301,8 +308,9 @@ class TestRunAgentProviderErrors:
         def process_message(message, schema):
             raise RuntimeError("wrapped") from provider_error
 
+        agent = self._agent(process_message)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(process_message), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.status_code == 502
         assert info.value.detail.endswith("response_format not supported")
@@ -321,8 +329,9 @@ class TestRunAgentProviderErrors:
             except openai.BadRequestError:
                 raise RuntimeError("wrapped")
 
+        agent = self._agent(process_message)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(process_message), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.status_code == 502
         assert info.value.detail.endswith("response_format not supported")
@@ -341,8 +350,9 @@ class TestRunAgentProviderErrors:
             except ConfigurationError:
                 raise RuntimeError("wrapped") from provider_error
 
+        agent = self._agent(process_message)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(process_message), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.status_code == 502
 
@@ -356,8 +366,9 @@ class TestRunAgentProviderErrors:
             except openai.APIConnectionError:
                 raise ValueError("boom") from None
 
+        agent = self._agent(process_message)
         with pytest.raises(ValueError, match="boom"):
-            await run_agent(self._agent(process_message), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
     @pytest.mark.asyncio
     async def test_cyclic_chain_terminates(self):
@@ -366,8 +377,9 @@ class TestRunAgentProviderErrors:
         first.__context__ = second
         second.__context__ = first
 
+        agent = self._agent(first)
         with pytest.raises(RuntimeError, match="first"):
-            await run_agent(self._agent(first), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
     @pytest.mark.asyncio
     async def test_reason_from_non_dict_body(self):
@@ -377,8 +389,9 @@ class TestRunAgentProviderErrors:
             body="upstream exploded",
         )
 
+        agent = self._agent(error)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(error), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.detail.endswith("upstream exploded")
 
@@ -390,8 +403,9 @@ class TestRunAgentProviderErrors:
             body={"error": {"message": "x" * 2000}},
         )
 
+        agent = self._agent(error)
         with pytest.raises(LanguageModelProviderError) as info:
-            await run_agent(self._agent(error), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         reason = info.value.detail.removeprefix("Language model provider error (400): ")
         assert len(reason) == 500
@@ -400,8 +414,9 @@ class TestRunAgentProviderErrors:
     async def test_http_exceptions_pass_through(self):
         error = ConfigurationError("x")
 
+        agent = self._agent(error)
         with pytest.raises(ConfigurationError) as info:
-            await run_agent(self._agent(error), "hi", "test")
+            await run_agent(agent, "hi", "test")
 
         assert info.value.status_code == 500
         assert info.value.detail == "Configuration error, reason: x"
@@ -410,5 +425,12 @@ class TestRunAgentProviderErrors:
     async def test_other_errors_pass_through(self):
         error = ValueError("boom")
 
+        agent = self._agent(error)
         with pytest.raises(ValueError, match="boom"):
-            await run_agent(self._agent(error), "hi", "test")
+            await run_agent(agent, "hi", "test")
+
+
+def test_message_expanded_optional_relations_default_to_none():
+    message = MessageExpanded(message_role="human", message_content="hi", agent_id="a1")
+    assert message.replies_to is None
+    assert message.attachment is None

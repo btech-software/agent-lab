@@ -7,7 +7,7 @@ from agent_lab.main import app
 
 @pytest.fixture
 def client():
-    yield TestClient(app)
+    return TestClient(app)
 
 
 class TestLanguageModelsEndpoint:
@@ -303,7 +303,7 @@ class TestLanguageModelsEndpoint:
         # then
         assert update_response.status_code == 200
         assert "id" in update_response.json()
-        assert "another_tag" == update_response.json()["language_model_tag"]
+        assert update_response.json()["language_model_tag"] == "another_tag"
 
         # when
         update_response = client.post(
@@ -442,4 +442,4 @@ class TestLanguageModelsEndpoint:
             setting["setting_key"]: setting["setting_value"]
             for setting in update_response.json()["lm_settings"]
         }
-        assert "bge-m3" == settings["embeddings"]
+        assert settings["embeddings"] == "bge-m3"

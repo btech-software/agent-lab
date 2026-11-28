@@ -10,7 +10,7 @@ from agent_lab.main import app
 
 @pytest.fixture
 def client():
-    yield TestClient(app)
+    return TestClient(app)
 
 
 class TestMessagesEndpoints:
@@ -121,7 +121,7 @@ class TestMessagesEndpoints:
         # then
         assert create_message_response.status_code == 200
         assert "id" in create_message_response.json()
-        assert "assistant" == create_message_response.json()["message_role"]
+        assert create_message_response.json()["message_role"] == "assistant"
 
     @pytest.mark.asyncio
     async def test_post_message_error_agent_not_found(self, client):
@@ -210,7 +210,7 @@ class TestMessagesEndpoints:
 
         # then
         assert create_message_response.status_code == 200
-        assert "assistant" == create_message_response.json()["message_role"]
+        assert create_message_response.json()["message_role"] == "assistant"
 
         # also
         get_message_response = client.get(
@@ -221,7 +221,7 @@ class TestMessagesEndpoints:
 
         # then
         assert get_message_response.status_code == 200
-        assert upload_filename == message_response_json["attachment"]["file_name"]
+        assert message_response_json["attachment"]["file_name"] == upload_filename
         assert message_response_json["attachment"]["parsed_content"] is not None
 
     @pytest.mark.asyncio

@@ -66,17 +66,20 @@ class TestSetupAuthClaimBinding:
     def test_rejects_token_issued_to_another_client(self, key):
         options = _keycloak_configuration().validation_options
 
+        token = _signed_token(key, azp="langfuse")
         with pytest.raises(jwt.JWTInvalidClaimValue):
-            _decode(_signed_token(key, azp="langfuse"), key, options)
+            _decode(token, key, options)
 
     def test_rejects_token_from_another_issuer(self, key):
         options = _keycloak_configuration().validation_options
 
+        token = _signed_token(key, iss=f"{AUTH_URL}/realms/other")
         with pytest.raises(jwt.JWTInvalidClaimValue):
-            _decode(_signed_token(key, iss=f"{AUTH_URL}/realms/other"), key, options)
+            _decode(token, key, options)
 
     def test_still_rejects_expired_token(self, key):
         options = _keycloak_configuration().validation_options
 
+        token = _signed_token(key, exp=int(time.time()) - 600)
         with pytest.raises(jwt.JWTExpired):
-            _decode(_signed_token(key, exp=int(time.time()) - 600), key, options)
+            _decode(token, key, options)

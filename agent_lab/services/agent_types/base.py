@@ -164,6 +164,28 @@ class StructuredOutputChatOpenAI(ChatOpenAI):
             stop_after_attempt=STRUCTURED_OUTPUT_ATTEMPTS,
         )
 
+    def _switch_to_structured_output_fallback(self) -> None:
+        logger = logging.getLogger(__name__)
+        logger.warning(
+            "engine for model %s rejected the default structured "
+            "output method; falling back to %s",
+            self.model_name,
+            STRUCTURED_OUTPUT_FALLBACK_METHOD,
+        )
+        self.structured_output_method = STRUCTURED_OUTPUT_FALLBACK_METHOD
+        if self.on_structured_output_fallback is not None:
+            # saving the setting is an optimisation for later runs;
+            # never let it fail the current call
+            try:
+                self.on_structured_output_fallback(STRUCTURED_OUTPUT_FALLBACK_METHOD)
+            except Exception:
+                logger.warning(
+                    "could not save structured_output_method=%s for model %s",
+                    STRUCTURED_OUTPUT_FALLBACK_METHOD,
+                    self.model_name,
+                    exc_info=True,
+                )
+
     def _with_structured_output_fallback(self, schema, **kwargs):
         primary = super().with_structured_output(schema, **kwargs)
         fallback = super().with_structured_output(
@@ -180,29 +202,7 @@ class StructuredOutputChatOpenAI(ChatOpenAI):
                 if not _is_response_format_unsupported(error):
                     raise
                 if self.structured_output_method is None:
-                    logger = logging.getLogger(__name__)
-                    logger.warning(
-                        "engine for model %s rejected the default structured "
-                        "output method; falling back to %s",
-                        self.model_name,
-                        STRUCTURED_OUTPUT_FALLBACK_METHOD,
-                    )
-                    self.structured_output_method = STRUCTURED_OUTPUT_FALLBACK_METHOD
-                    if self.on_structured_output_fallback is not None:
-                        # saving the setting is an optimisation for later runs;
-                        # never let it fail the current call
-                        try:
-                            self.on_structured_output_fallback(
-                                STRUCTURED_OUTPUT_FALLBACK_METHOD
-                            )
-                        except Exception:
-                            logger.warning(
-                                "could not save structured_output_method=%s "
-                                "for model %s",
-                                STRUCTURED_OUTPUT_FALLBACK_METHOD,
-                                self.model_name,
-                                exc_info=True,
-                            )
+                    self._switch_to_structured_output_fallback()
                 return fallback.invoke(input, config)
 
         return RunnableLambda(invoke_with_fallback)
@@ -480,11 +480,14 @@ class AgentBase(ABC):
         lm_settings = self.language_model_setting_service.get_language_model_settings(
             language_model.id, schema
         )
-        client_kwargs = {
-            "timeout": float(setting.setting_value)
-            for setting in lm_settings
-            if setting.setting_key == "timeout"
+        lm_settings_dict = {
+            setting.setting_key: setting.setting_value for setting in lm_settings
         }
+        client_kwargs = (
+            {"timeout": float(lm_settings_dict["timeout"])}
+            if "timeout" in lm_settings_dict
+            else {}
+        )
 
         return OpenAI(
             api_key=api_key,

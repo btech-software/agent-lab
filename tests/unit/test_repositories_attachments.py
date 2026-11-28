@@ -195,10 +195,10 @@ class TestDocumentRepositoryTenantScope:
         with patch(
             "agent_lab.infrastructure.database.vectors.PGVector"
         ) as pgvector_cls:
+            repository = DocumentRepository(db_url="postgresql://x")
+            embeddings = MagicMock()
             with pytest.raises(ValueError):
-                DocumentRepository(db_url="postgresql://x").search(
-                    MagicMock(), "kb", "q", schema=schema
-                )
+                repository.search(embeddings, "kb", "q", schema=schema)
         pgvector_cls.assert_not_called()
 
     @patch("agent_lab.infrastructure.database.vectors.PGVector")

@@ -268,8 +268,9 @@ class TestGetChatModel:
         chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
         chat_model.on_structured_output_fallback = callback = MagicMock()
 
+        runnable = chat_model.with_structured_output(dict)
         with pytest.raises(openai.BadRequestError):
-            chat_model.with_structured_output(dict).invoke("q")
+            runnable.invoke("q")
         callback.assert_not_called()
 
     @patch.object(ChatOpenAI, "with_structured_output")
@@ -287,8 +288,9 @@ class TestGetChatModel:
         chat_model = agent.get_chat_model("agent-1", "test", "m")
         chat_model.on_structured_output_fallback = callback = MagicMock()
 
+        runnable = chat_model.with_structured_output(dict)
         with pytest.raises(openai.BadRequestError):
-            chat_model.with_structured_output(dict).invoke("q")
+            runnable.invoke("q")
         callback.assert_not_called()
 
     @patch.object(ChatOpenAI, "with_structured_output")
@@ -323,8 +325,9 @@ class TestGetChatModel:
         chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
         chat_model.on_structured_output_fallback = callback = MagicMock()
 
+        runnable = chat_model.with_structured_output(dict)
         with pytest.raises(openai.BadRequestError, match="tools not supported"):
-            chat_model.with_structured_output(dict).invoke("q")
+            runnable.invoke("q")
         callback.assert_called_once_with("function_calling")
 
     @patch.object(ChatOpenAI, "with_structured_output")
@@ -340,6 +343,21 @@ class TestGetChatModel:
         chat_model.on_structured_output_fallback = MagicMock(
             side_effect=RuntimeError("db down")
         )
+
+        assert chat_model.with_structured_output(dict).invoke("q") == {"answer": "ok"}
+        assert chat_model.structured_output_method == "function_calling"
+
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_fallback_without_callback(self, parent_method):
+        parent_method.side_effect = _engine(
+            _bad_request(
+                "structured output (response_format and the guided_* fields) "
+                "is not supported by this engine yet"
+            ),
+            fallback={"answer": "ok"},
+        )
+        chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
+        chat_model.on_structured_output_fallback = None
 
         assert chat_model.with_structured_output(dict).invoke("q") == {"answer": "ok"}
         assert chat_model.structured_output_method == "function_calling"
@@ -378,8 +396,9 @@ class TestGetChatModel:
         chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
         chat_model.on_structured_output_fallback = callback = MagicMock()
 
+        runnable = chat_model.with_structured_output(dict)
         with pytest.raises(openai.BadRequestError, match="Invalid schema"):
-            chat_model.with_structured_output(dict).invoke("q")
+            runnable.invoke("q")
         callback.assert_not_called()
         assert chat_model.structured_output_method is None
 
@@ -1440,10 +1459,9 @@ class TestCoordinatorPlannerSupervisorAgent:
     def test_base_supervisor_requires_team_configuration(self):
         from agent_lab.services.agent_types.base import SupervisedWorkflowAgentBase
 
+        agent = self._agent()
         with pytest.raises(NotImplementedError):
-            SupervisedWorkflowAgentBase.get_supervised_agents_configuration(
-                self._agent()
-            )
+            SupervisedWorkflowAgentBase.get_supervised_agents_configuration(agent)
 
     def test_get_research_knowledge_base_tool(self):
         agent = self._agent()
@@ -2344,7 +2362,8 @@ class TestAzureWorkflowBase:
         url = self._requested_url(requests_get)
         assert url.startswith("https://graph.microsoft.com/v1.0/users/")
         segment = url.removeprefix("https://graph.microsoft.com/v1.0/users/")
-        assert "/" not in segment and "?" not in segment
+        assert "/" not in segment
+        assert "?" not in segment
 
 
 class TestReactRagAgent:

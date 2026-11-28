@@ -19,7 +19,7 @@ def _websocket_auth_headers():
 
 @pytest.fixture
 def client():
-    yield TestClient(app)
+    return TestClient(app)
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def container():
     load_config(cont, default_config_source())
     bind_agent_registry(cont)
     cont.init_resources()
-    yield cont
+    return cont
 
 
 class TestAgentsEndpoints:
@@ -297,7 +297,7 @@ class TestAgentsEndpoints:
         # then
         assert update_response.status_code == 200
         assert "id" in update_response.json()
-        assert "a_modified_name" == update_response.json()["agent_name"]
+        assert update_response.json()["agent_name"] == "a_modified_name"
 
     @pytest.mark.asyncio
     async def test_update_setting_not_found(self, client):
@@ -429,10 +429,11 @@ class TestAgentsEndpoints:
     async def test_task_notification_websocket_rejects_unknown_agent(self, client):
         from starlette.websockets import WebSocketDisconnect
 
+        headers = _websocket_auth_headers()
         with pytest.raises(WebSocketDisconnect) as disconnect:
             with client.websocket_connect(
                 "/agents/ws/task_updates/agent-of-another-tenant",
-                headers=_websocket_auth_headers(),
+                headers=headers,
             ):
                 pass
         assert disconnect.value.code == 1008

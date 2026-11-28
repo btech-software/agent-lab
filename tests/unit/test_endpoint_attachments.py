@@ -165,3 +165,14 @@ class TestDownloadAttachment:
         assert response.headers["content-disposition"] == (
             f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"
         )
+
+
+def test_attachment_schema_embeddings_collection_defaults_to_none():
+    attachment = AttachmentSchema(
+        id="a",
+        is_active=True,
+        created_at=datetime.now(),
+        file_name="f.txt",
+        parsed_content="x",
+    )
+    assert attachment.embeddings_collection is None

@@ -24,6 +24,6 @@ class Attachment(BaseModel):
     created_at: datetime
     file_name: str
     parsed_content: str
-    embeddings_collection: Optional[str]
+    embeddings_collection: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)

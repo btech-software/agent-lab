@@ -58,7 +58,7 @@ class PromptSetRegistrar(McpRegistrar):
         )
         return self._render(template, params or {})
 
-    def _render(self, template: str, params: dict[str, str]) -> str:
+    def _render(self, template: str, _params: dict[str, str]) -> str:
         return template
 
     def _build_prompt_fn(self, role: str) -> Callable[..., str]:

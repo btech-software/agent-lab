@@ -24,11 +24,10 @@ def trace_agent_message(func):
 
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
-        with _tracer.start_as_current_span(func.__qualname__):
-            with ExitStack() as stack:
-                for backend in _active_backends:
-                    stack.enter_context(backend.message_span(func.__qualname__))
-                return func(*args, **kwargs)
+        with _tracer.start_as_current_span(func.__qualname__), ExitStack() as stack:
+            for backend in _active_backends:
+                stack.enter_context(backend.message_span(func.__qualname__))
+            return func(*args, **kwargs)
 
     return wrapper
 
