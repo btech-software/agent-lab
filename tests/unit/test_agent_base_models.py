@@ -24,6 +24,7 @@ from agent_lab.services.agent_types.base import (
     ContactSupportAgentBase,
     StructuredOutputMissingError,
     WorkflowAgentBase,
+    format_browser_result,
     join_messages,
 )
 from agent_lab.services.agent_types.business.voice_memos.agent import (
@@ -1040,6 +1041,92 @@ class TestWebAgentBase:
         tool = self._agent("openai_api_v1").get_web_search_tool()
 
         assert tool.name == "web_search"
+
+
+def history(final=None, success=None, errors=None):
+    return MagicMock(
+        final_result=MagicMock(return_value=final),
+        is_successful=MagicMock(return_value=success),
+        errors=MagicMock(return_value=errors if errors is not None else []),
+    )
+
+
+class TestFormatBrowserResult:
+    def test_successful_result(self):
+        data = json.loads(
+            format_browser_result(
+                history(final="Paris", success=True, errors=[None, None])
+            )
+        )
+
+        assert data == {"result_content": "Paris", "success": True, "errors": []}
+
+    def test_failed_run_reports_errors(self):
+        data = json.loads(
+            format_browser_result(
+                history(final=None, success=None, errors=["e1", "e2", "e3", "e4"])
+            )
+        )
+
+        assert data == {
+            "result_content": None,
+            "success": False,
+            "errors": ["e2", "e3", "e4"],
+        }
+
+    def test_success_with_recovered_errors(self):
+        data = json.loads(
+            format_browser_result(
+                history(final="done", success=True, errors=["timeout", None])
+            )
+        )
+
+        assert data["success"] is True
+        assert data["result_content"] == "done"
+        assert data["errors"] == ["timeout"]
+
+    def test_not_done_reports_failure(self):
+        data = json.loads(
+            format_browser_result(
+                history(final=None, success=None, errors=[None, None])
+            )
+        )
+
+        assert data == {"result_content": None, "success": False, "errors": []}
+
+    def test_empty_history(self):
+        data = json.loads(format_browser_result(history(errors=[])))
+
+        assert data["success"] is False
+        assert data["errors"] == []
+
+    def test_errors_truncated_and_limited(self):
+        data = json.loads(
+            format_browser_result(
+                history(final=None, success=None, errors=["x" * 2000] * 5)
+            )
+        )
+
+        assert len(data["errors"]) == 3
+        assert all(len(error) == 500 for error in data["errors"])
+
+    def test_unicode_result_round_trips(self):
+        data = json.loads(
+            format_browser_result(history(final="Reunião às 11h", success=True))
+        )
+
+        assert data["result_content"] == "Reunião às 11h"
+
+    def test_browser_tool_docstring_mentions_failure(self):
+        agent = TestWebAgentBase()._agent("openai_api_v1")
+        agent.get_browser_chat_model = MagicMock()
+
+        tool = agent.get_web_browser_tool("agent-1", "test")
+
+        assert (
+            "if success is false, tell the user the browser task failed"
+            in tool.description
+        )
 
 
 class TestSupervisedWorkflowChains:
