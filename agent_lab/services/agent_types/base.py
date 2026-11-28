@@ -75,6 +75,19 @@ def join_messages(left: List, right: List) -> List:
     return unique_messages
 
 
+def format_browser_result(history) -> str:
+    # keep the last 3 non-empty step errors, cut so a failed run can't flood
+    # the calling model's context
+    errors = [error[:500] for error in history.errors() if error]
+    return json.dumps(
+        {
+            "result_content": history.final_result(),
+            "success": history.is_successful() is True,
+            "errors": errors[-3:],
+        }
+    )
+
+
 def _structured_output_method(lm_settings_dict: dict) -> str | None:
     # absent (pre-existing models) or "default" keeps the library default
     method = lm_settings_dict.get("structured_output_method")
@@ -860,6 +873,7 @@ class WebAgentBase(WorkflowAgentBase, ABC):
             "Use this tool to interact with web browsers. Input should be a natural language description of
             what you want to do with the browser, such as 'Go to google.com and search for browser-use', or 'Navigate
             to Reddit and find the top post about AI'."
+            The result reports "success" and any "errors"; if success is false, tell the user the browser task failed and why instead of answering from memory.
             """
 
             self.task_notification_service.publish_update(
@@ -880,14 +894,17 @@ class WebAgentBase(WorkflowAgentBase, ABC):
             try:
                 asyncio.set_event_loop(loop)
                 result = loop.run_until_complete(browser_agent.run())
-                json_result = json.dumps({"result_content": result.final_result()})
+                json_result = format_browser_result(result)
 
             finally:
                 loop.close()
 
-            self.logger.info(
-                f"Browser tool completed successfully, result: {json_result}"
-            )
+            if result.is_successful() is True:
+                self.logger.info(
+                    f"Browser tool completed successfully, result: {json_result}"
+                )
+            else:
+                self.logger.warning(f"Browser tool failed, result: {json_result}")
 
             return json_result
 
