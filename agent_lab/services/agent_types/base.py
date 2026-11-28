@@ -124,6 +124,10 @@ def _is_response_format_unsupported(error: BaseException) -> bool:
     if not isinstance(error, openai.BadRequestError):
         return False
     message = str(error).lower()
+    # "invalid schema for response_format" means one schema isn't strict
+    # compatible, not that the engine lacks response_format support
+    if "invalid schema" in message:
+        return False
     return any(
         token in message for token in ("response_format", "json_schema", "guided_")
     )
@@ -167,22 +171,38 @@ class StructuredOutputChatOpenAI(ChatOpenAI):
         )
 
         def invoke_with_fallback(input, config=None):
+            # already switched (earlier call or retry): skip the known 400
+            if self.structured_output_method == STRUCTURED_OUTPUT_FALLBACK_METHOD:
+                return fallback.invoke(input, config)
             try:
                 return primary.invoke(input, config)
             except Exception as error:
                 if not _is_response_format_unsupported(error):
                     raise
                 if self.structured_output_method is None:
-                    logging.getLogger(__name__).warning(
-                        "engine rejected the default structured output method; "
-                        "falling back to %s",
+                    logger = logging.getLogger(__name__)
+                    logger.warning(
+                        "engine for model %s rejected the default structured "
+                        "output method; falling back to %s",
+                        self.model_name,
                         STRUCTURED_OUTPUT_FALLBACK_METHOD,
                     )
                     self.structured_output_method = STRUCTURED_OUTPUT_FALLBACK_METHOD
                     if self.on_structured_output_fallback is not None:
-                        self.on_structured_output_fallback(
-                            STRUCTURED_OUTPUT_FALLBACK_METHOD
-                        )
+                        # saving the setting is an optimisation for later runs;
+                        # never let it fail the current call
+                        try:
+                            self.on_structured_output_fallback(
+                                STRUCTURED_OUTPUT_FALLBACK_METHOD
+                            )
+                        except Exception:
+                            logger.warning(
+                                "could not save structured_output_method=%s "
+                                "for model %s",
+                                STRUCTURED_OUTPUT_FALLBACK_METHOD,
+                                self.model_name,
+                                exc_info=True,
+                            )
                 return fallback.invoke(input, config)
 
         return RunnableLambda(invoke_with_fallback)
@@ -233,7 +253,11 @@ def _as_provider_error(error: BaseException) -> LanguageModelProviderError | Non
             current, (openai.APIConnectionError, anthropic.APIConnectionError)
         ):
             return LanguageModelProviderError(_provider_error_reason(current))
-        stack.extend([current.__cause__, current.__context__])
+        # pop() takes the last item: check __cause__ before __context__, and
+        # skip the context when "raise ... from" suppressed it
+        if not current.__suppress_context__:
+            stack.append(current.__context__)
+        stack.append(current.__cause__)
     return None
 
 
@@ -1027,7 +1051,7 @@ class WebAgentBase(WorkflowAgentBase, ABC):
             finally:
                 loop.close()
 
-            if result.is_successful() is True:
+            if json.loads(json_result)["success"]:
                 self.logger.info(
                     f"Browser tool completed successfully, result: {json_result}"
                 )

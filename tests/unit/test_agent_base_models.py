@@ -327,6 +327,62 @@ class TestGetChatModel:
             chat_model.with_structured_output(dict).invoke("q")
         callback.assert_called_once_with("function_calling")
 
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_fallback_survives_failed_setting_save(self, parent_method):
+        parent_method.side_effect = _engine(
+            _bad_request(
+                "structured output (response_format and the guided_* fields) "
+                "is not supported by this engine yet"
+            ),
+            fallback={"answer": "ok"},
+        )
+        chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
+        chat_model.on_structured_output_fallback = MagicMock(
+            side_effect=RuntimeError("db down")
+        )
+
+        assert chat_model.with_structured_output(dict).invoke("q") == {"answer": "ok"}
+        assert chat_model.structured_output_method == "function_calling"
+
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_fallback_retries_skip_primary(self, parent_method):
+        primary_calls = []
+        fallback_answers = iter([None, {"answer": "ok"}])
+
+        def fake(schema=None, **kwargs):
+            if kwargs.get("method") == "function_calling":
+                return RunnableLambda(lambda _: next(fallback_answers))
+
+            def boom(_):
+                primary_calls.append(1)
+                raise _bad_request("response_format is not supported")
+
+            return RunnableLambda(boom)
+
+        parent_method.side_effect = fake
+        chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
+
+        # first fallback answer is empty, so the retry wrapper runs again
+        assert chat_model.with_structured_output(dict).invoke("q") == {"answer": "ok"}
+        assert len(primary_calls) == 1
+
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_fallback_ignores_invalid_schema(self, parent_method):
+        parent_method.side_effect = _engine(
+            _bad_request(
+                "Invalid schema for response_format 'Plan': "
+                "'additionalProperties' is required to be supplied and to be false"
+            ),
+            fallback={"answer": "ok"},
+        )
+        chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
+        chat_model.on_structured_output_fallback = callback = MagicMock()
+
+        with pytest.raises(openai.BadRequestError, match="Invalid schema"):
+            chat_model.with_structured_output(dict).invoke("q")
+        callback.assert_not_called()
+        assert chat_model.structured_output_method is None
+
     def test_fallback_updates_existing_setting(self):
         agent, language_model = _agent_with_language_model(
             [_setting("structured_output_method", "default")]

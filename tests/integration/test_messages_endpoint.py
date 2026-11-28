@@ -143,6 +143,8 @@ class TestMessagesEndpoints:
 
     @pytest.mark.asyncio
     async def test_post_message_provider_unreachable_bad_gateway(self, client):
+        # coordinator_planner_supervisor calls the chat model first; react_rag
+        # builds its embeddings model before any chat call
         create_agent_response = self._create_agent(
             client,
             agent_type="coordinator_planner_supervisor",

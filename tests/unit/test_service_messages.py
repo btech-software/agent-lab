@@ -328,6 +328,48 @@ class TestRunAgentProviderErrors:
         assert info.value.detail.endswith("response_format not supported")
 
     @pytest.mark.asyncio
+    async def test_cause_checked_before_context(self):
+        provider_error = openai.BadRequestError(
+            "400 Bad Request",
+            response=httpx.Response(400, request=self._request()),
+            body={"error": {"message": "response_format not supported"}},
+        )
+
+        def process_message(message, schema):
+            try:
+                raise ConfigurationError("unrelated")
+            except ConfigurationError:
+                raise RuntimeError("wrapped") from provider_error
+
+        with pytest.raises(LanguageModelProviderError) as info:
+            await run_agent(self._agent(process_message), "hi", "test")
+
+        assert info.value.status_code == 502
+
+    @pytest.mark.asyncio
+    async def test_suppressed_context_ignored(self):
+        provider_error = openai.APIConnectionError(request=self._request())
+
+        def process_message(message, schema):
+            try:
+                raise provider_error
+            except openai.APIConnectionError:
+                raise ValueError("boom") from None
+
+        with pytest.raises(ValueError, match="boom"):
+            await run_agent(self._agent(process_message), "hi", "test")
+
+    @pytest.mark.asyncio
+    async def test_cyclic_chain_terminates(self):
+        first = RuntimeError("first")
+        second = RuntimeError("second")
+        first.__context__ = second
+        second.__context__ = first
+
+        with pytest.raises(RuntimeError, match="first"):
+            await run_agent(self._agent(first), "hi", "test")
+
+    @pytest.mark.asyncio
     async def test_reason_from_non_dict_body(self):
         error = openai.BadRequestError(
             "upstream exploded",

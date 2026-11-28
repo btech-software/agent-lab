@@ -633,6 +633,7 @@ name = "btech-agent-lab"
 version = "1.17.13"
 source = { editable = "." }
 dependencies = [
+    { name = "anthropic" },
     { name = "browser-use" },
     { name = "charset-normalizer" },
     { name = "ddgs" },
@@ -661,6 +662,7 @@ dependencies = [
     { name = "litellm" },
     { name = "markitdown", extra = ["all"] },
     { name = "msal" },
+    { name = "openai" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-instrumentation-fastapi" },
@@ -711,6 +713,7 @@ test = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anthropic", specifier = ">=0.125.0,<1.0.0" },
     { name = "browser-use", specifier = ">=0.11.13,<1.0.0" },
     { name = "charset-normalizer", specifier = ">=3.4.7,<3.6.0" },
     { name = "ddgs", specifier = ">=9.14.4,<9.17.0" },
@@ -739,6 +742,7 @@ requires-dist = [
     { name = "litellm", specifier = ">=1.88.6,<1.111.0" },
     { name = "markitdown", extras = ["all"], specifier = "~=0.1.5" },
     { name = "msal", specifier = ">=1.37,<1.40" },
+    { name = "openai", specifier = ">=2.54.0,<3.0.0" },
     { name = "opentelemetry-api", specifier = "~=1.45.0" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = "~=1.45.0" },
     { name = "opentelemetry-instrumentation-fastapi", specifier = "~=0.66b0" },

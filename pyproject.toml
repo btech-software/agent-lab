@@ -22,6 +22,7 @@ classifiers = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=0.125.0,<1.0.0",
     "browser-use>=0.11.13,<1.0.0",
     "charset-normalizer>=3.4.7,<3.6.0",
     "ddgs>=9.14.4,<9.17.0",
@@ -49,6 +50,7 @@ dependencies = [
     "litellm>=1.88.6,<1.111.0",
     "markitdown[all]~=0.1.5",
     "msal>=1.37,<1.40",
+    "openai>=2.54.0,<3.0.0",
     "opentelemetry-api~=1.45.0",
     "opentelemetry-exporter-otlp-proto-http~=1.45.0",
     "opentelemetry-instrumentation-fastapi~=0.66b0",
