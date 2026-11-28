@@ -14,13 +14,18 @@ def client():
 
 
 class TestMessagesEndpoints:
-    def _create_agent(self, client):
+    def _create_agent(
+        self,
+        client,
+        agent_type: str = "test_echo",
+        api_endpoint: str = "https://example.com",
+    ):
         # create integration
         response = client.post(
             url="/integrations/create",
             headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
             json={
-                "api_endpoint": "https://example.com",
+                "api_endpoint": api_endpoint,
                 "api_key": "an_invalid_key",
                 "integration_type": "openai_api_v1",
             },
@@ -44,7 +49,7 @@ class TestMessagesEndpoints:
             headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
             json={
                 "language_model_id": language_model_id,
-                "agent_type": "test_echo",
+                "agent_type": agent_type,
                 "agent_name": f"agent-{uuid4()}",
             },
         )
@@ -135,6 +140,31 @@ class TestMessagesEndpoints:
         )
         # then
         assert response.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_post_message_provider_unreachable_bad_gateway(self, client):
+        create_agent_response = self._create_agent(
+            client,
+            agent_type="coordinator_planner_supervisor",
+            api_endpoint="http://127.0.0.1:9/v1",
+        )
+        agent_id = create_agent_response.json()["id"]
+
+        # when
+        response = client.post(
+            url="/messages/post",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            json={
+                "message_role": "human",
+                "message_content": "a_message",
+                "agent_id": agent_id,
+                "attachment_id": None,
+            },
+        )
+
+        # then
+        assert response.status_code == 502
+        assert response.json()["detail"].startswith("Language model provider error: ")
 
     @pytest.mark.asyncio
     async def test_post_message_invalid_role_bad_request(self, client):

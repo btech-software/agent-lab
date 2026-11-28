@@ -157,6 +157,26 @@ async def get_list(
                 }
             },
         },
+        502: {
+            "description": "Language model provider error",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "Language model provider error (400): response_format not supported"
+                    }
+                }
+            },
+        },
+        504: {
+            "description": "Language model provider timeout",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "Language model provider error: Request timed out."
+                    }
+                }
+            },
+        },
         422: {"description": "Validation error"},
     },
 )

@@ -8,10 +8,12 @@ from abc import ABC, abstractmethod
 from datetime import timedelta, datetime, timezone
 from urllib.parse import urlparse
 
+import anthropic
 import anyio
 import anyio.to_thread
 import hvac
 import icalendar
+import openai
 from browser_use import (
     llm as browser_use_llm,
     Agent as BrowserAgent,
@@ -20,6 +22,7 @@ from browser_use import (
     ChatAnthropic as BrowserChatAnthropic,
 )
 from dependency_injector.providers import Configuration
+from fastapi import HTTPException
 from jinja2 import Environment, DictLoader, select_autoescape
 from langchain_anthropic import ChatAnthropic
 from langchain_core.embeddings import Embeddings
@@ -40,7 +43,11 @@ from openai import OpenAI
 from typesafe_sdk import Choice, Noul, TypeSafeClient
 from typing_extensions import Annotated, Callable, List, Literal, TypeVar
 
-from agent_lab.domain.exceptions.base import ConfigurationError, ResourceNotFoundError
+from agent_lab.domain.exceptions.base import (
+    ConfigurationError,
+    LanguageModelProviderError,
+    ResourceNotFoundError,
+)
 from agent_lab.domain.models import Agent, Integration, LanguageModel
 from agent_lab.infrastructure.database.checkpoints import GraphPersistenceFactory
 from agent_lab.infrastructure.database.vectors import DocumentRepository
@@ -130,10 +137,59 @@ DecisionT = TypeVar("DecisionT")
 AGENT_RUN_LIMITER = anyio.CapacityLimiter(16)
 
 
+def _provider_error_reason(error) -> str:
+    body = getattr(error, "body", None)
+    if isinstance(body, dict):
+        error_body = body.get("error")
+        if isinstance(error_body, dict):
+            message = error_body.get("message")
+            if isinstance(message, str):
+                return message
+    return getattr(error, "message", None) or str(error)
+
+
+def _as_provider_error(error: BaseException) -> LanguageModelProviderError | None:
+    visited: set[int] = set()
+    stack = [error]
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in visited:
+            continue
+        visited.add(id(current))
+        if isinstance(current, HTTPException):
+            return None
+        if isinstance(current, (openai.APIStatusError, anthropic.APIStatusError)):
+            return LanguageModelProviderError(
+                _provider_error_reason(current),
+                provider_status=current.status_code,
+            )
+        if isinstance(current, (openai.APITimeoutError, anthropic.APITimeoutError)):
+            return LanguageModelProviderError(
+                _provider_error_reason(current), status_code=504
+            )
+        if isinstance(
+            current, (openai.APIConnectionError, anthropic.APIConnectionError)
+        ):
+            return LanguageModelProviderError(_provider_error_reason(current))
+        stack.extend([current.__cause__, current.__context__])
+    return None
+
+
 async def run_agent(agent: "AgentBase", message_request, schema: str):
-    return await anyio.to_thread.run_sync(
-        agent.process_message, message_request, schema, limiter=AGENT_RUN_LIMITER
-    )
+    try:
+        return await anyio.to_thread.run_sync(
+            agent.process_message, message_request, schema, limiter=AGENT_RUN_LIMITER
+        )
+    except Exception as error:
+        mapped = _as_provider_error(error)
+        if mapped is None:
+            raise
+        agent_type = getattr(agent, "agent_type", type(agent).__name__)
+        logging.getLogger(__name__).warning(
+            f"Language model provider error for agent type '{agent_type}': "
+            f"{mapped.detail}"
+        )
+        raise mapped from error
 
 
 class DecisionState(MessagesState):
