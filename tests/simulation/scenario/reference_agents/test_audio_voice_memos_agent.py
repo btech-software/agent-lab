@@ -14,7 +14,7 @@ from tests.simulation.common.reference_agents import audio_voice_memos_agent
 
 @pytest.fixture
 def client():
-    yield TestClient(app)
+    return TestClient(app)
 
 
 # Configure the default model for simulation
@@ -47,7 +47,7 @@ async def test_audio_voice_memos_agent(client):
                     "Agent answer format is a detailed report with remarks of the audio and follow up actions."
                     "Audio document contains a first person voice memo about a meeting and a fictional character responsible for marketing team. "
                     "Audio document is recorded in portuguese. "
-                    "The fictional character is concerned about delivery date of project, agent should mention this in report.",
+                    "The fictional character relays that the sales team is concerned about delivery date of project, agent should mention this in report.",
                 ],
             ),
         ],

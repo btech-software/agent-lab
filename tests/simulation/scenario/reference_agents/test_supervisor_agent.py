@@ -14,7 +14,7 @@ from tests.simulation.common.reference_agents import supervised_agent
 
 @pytest.fixture
 def client():
-    yield TestClient(app)
+    return TestClient(app)
 
 
 # Configure the default model for simulation

@@ -196,13 +196,14 @@ class TestKubernetesVaultClientRelogin:
 
     def test_logs_in_again_before_lease_expires(self, tmp_path):
         client, calls, fake_request = self._client(tmp_path, lease_duration=3600)
-        clock = [1000.0]
         with (
             patch("hvac.adapters.JSONAdapter.request", fake_request),
-            patch("agent_lab.core.config.time.monotonic", lambda: clock[0]),
+            patch(
+                "agent_lab.core.config.time.monotonic", return_value=1000.0
+            ) as monotonic,
         ):
             self._read(client)
-            clock[0] += 3600 * 0.9  # still inside the lease
+            monotonic.return_value += 3600 * 0.9  # still inside the lease
             self._read(client)
 
         logins = [c for c in calls if c[1] == "/v1/auth/kubernetes/login"]

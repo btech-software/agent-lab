@@ -8,10 +8,12 @@ from abc import ABC, abstractmethod
 from datetime import timedelta, datetime, timezone
 from urllib.parse import urlparse
 
+import anthropic
 import anyio
 import anyio.to_thread
 import hvac
 import icalendar
+import openai
 from browser_use import (
     llm as browser_use_llm,
     Agent as BrowserAgent,
@@ -20,6 +22,7 @@ from browser_use import (
     ChatAnthropic as BrowserChatAnthropic,
 )
 from dependency_injector.providers import Configuration
+from fastapi import HTTPException
 from jinja2 import Environment, DictLoader, select_autoescape
 from langchain_anthropic import ChatAnthropic
 from langchain_core.embeddings import Embeddings
@@ -37,10 +40,15 @@ from langgraph.constants import END
 from langgraph.graph import MessagesState
 from langgraph.types import Command
 from openai import OpenAI
+from pydantic import Field
 from typesafe_sdk import Choice, Noul, TypeSafeClient
 from typing_extensions import Annotated, Callable, List, Literal, TypeVar
 
-from agent_lab.domain.exceptions.base import ConfigurationError, ResourceNotFoundError
+from agent_lab.domain.exceptions.base import (
+    ConfigurationError,
+    LanguageModelProviderError,
+    ResourceNotFoundError,
+)
 from agent_lab.domain.models import Agent, Integration, LanguageModel
 from agent_lab.infrastructure.database.checkpoints import GraphPersistenceFactory
 from agent_lab.infrastructure.database.vectors import DocumentRepository
@@ -75,6 +83,19 @@ def join_messages(left: List, right: List) -> List:
     return unique_messages
 
 
+def format_browser_result(history) -> str:
+    # keep the last 3 non-empty step errors, cut so a failed run can't flood
+    # the calling model's context
+    errors = [error[:500] for error in history.errors() if error]
+    return json.dumps(
+        {
+            "result_content": history.final_result(),
+            "success": history.is_successful() is True,
+            "errors": errors[-3:],
+        }
+    )
+
+
 def _structured_output_method(lm_settings_dict: dict) -> str | None:
     # absent (pre-existing models) or "default" keeps the library default
     method = lm_settings_dict.get("structured_output_method")
@@ -95,16 +116,41 @@ def _require_structured_output(result):
     return result
 
 
+# structured output method used when an engine rejects the library default
+STRUCTURED_OUTPUT_FALLBACK_METHOD = "function_calling"
+
+
+def _is_response_format_unsupported(error: BaseException) -> bool:
+    if not isinstance(error, openai.BadRequestError):
+        return False
+    message = str(error).lower()
+    # "invalid schema for response_format" means one schema isn't strict
+    # compatible, not that the engine lacks response_format support
+    if "invalid schema" in message:
+        return False
+    return any(
+        token in message for token in ("response_format", "json_schema", "guided_")
+    )
+
+
 class StructuredOutputChatOpenAI(ChatOpenAI):
     # default with_structured_output method, set per language model; models
     # differ in which method they handle reliably (e.g. gpt-oss needs
     # function_calling on ollama). None keeps the library default.
     structured_output_method: str | None = None
+    # called with STRUCTURED_OUTPUT_FALLBACK_METHOD the first time an engine
+    # rejects the library default; the agent saves it on the language model.
+    on_structured_output_fallback: Callable[[str], None] | None = Field(
+        default=None, exclude=True
+    )
 
     def with_structured_output(self, schema=None, **kwargs):
         if self.structured_output_method is not None:
             kwargs.setdefault("method", self.structured_output_method)
-        runnable = super().with_structured_output(schema, **kwargs)
+        if self.structured_output_method is None and "method" not in kwargs:
+            runnable = self._with_structured_output_fallback(schema, **kwargs)
+        else:
+            runnable = super().with_structured_output(schema, **kwargs)
         if kwargs.get("include_raw"):
             # callers asking for the raw output handle parsing failures themselves
             return runnable
@@ -118,6 +164,49 @@ class StructuredOutputChatOpenAI(ChatOpenAI):
             stop_after_attempt=STRUCTURED_OUTPUT_ATTEMPTS,
         )
 
+    def _switch_to_structured_output_fallback(self) -> None:
+        logger = logging.getLogger(__name__)
+        logger.warning(
+            "engine for model %s rejected the default structured "
+            "output method; falling back to %s",
+            self.model_name,
+            STRUCTURED_OUTPUT_FALLBACK_METHOD,
+        )
+        self.structured_output_method = STRUCTURED_OUTPUT_FALLBACK_METHOD
+        if self.on_structured_output_fallback is not None:
+            # saving the setting is an optimisation for later runs;
+            # never let it fail the current call
+            try:
+                self.on_structured_output_fallback(STRUCTURED_OUTPUT_FALLBACK_METHOD)
+            except Exception:
+                logger.warning(
+                    "could not save structured_output_method=%s for model %s",
+                    STRUCTURED_OUTPUT_FALLBACK_METHOD,
+                    self.model_name,
+                    exc_info=True,
+                )
+
+    def _with_structured_output_fallback(self, schema, **kwargs):
+        primary = super().with_structured_output(schema, **kwargs)
+        fallback = super().with_structured_output(
+            schema, method=STRUCTURED_OUTPUT_FALLBACK_METHOD, **kwargs
+        )
+
+        def invoke_with_fallback(input, config=None):
+            # already switched (earlier call or retry): skip the known 400
+            if self.structured_output_method == STRUCTURED_OUTPUT_FALLBACK_METHOD:
+                return fallback.invoke(input, config)
+            try:
+                return primary.invoke(input, config)
+            except Exception as error:
+                if not _is_response_format_unsupported(error):
+                    raise
+                if self.structured_output_method is None:
+                    self._switch_to_structured_output_fallback()
+                return fallback.invoke(input, config)
+
+        return RunnableLambda(invoke_with_fallback)
+
 
 # minimum jev noul probability for a 'yes' decision
 JEV_DECISION_THRESHOLD = 0.5
@@ -130,10 +219,63 @@ DecisionT = TypeVar("DecisionT")
 AGENT_RUN_LIMITER = anyio.CapacityLimiter(16)
 
 
+def _provider_error_reason(error) -> str:
+    body = getattr(error, "body", None)
+    if isinstance(body, dict):
+        error_body = body.get("error")
+        if isinstance(error_body, dict):
+            message = error_body.get("message")
+            if isinstance(message, str):
+                return message
+    return getattr(error, "message", None) or str(error)
+
+
+def _as_provider_error(error: BaseException) -> LanguageModelProviderError | None:
+    visited: set[int] = set()
+    stack = [error]
+    while stack:
+        current = stack.pop()
+        if current is None or id(current) in visited:
+            continue
+        visited.add(id(current))
+        if isinstance(current, HTTPException):
+            return None
+        if isinstance(current, (openai.APIStatusError, anthropic.APIStatusError)):
+            return LanguageModelProviderError(
+                _provider_error_reason(current),
+                provider_status=current.status_code,
+            )
+        if isinstance(current, (openai.APITimeoutError, anthropic.APITimeoutError)):
+            return LanguageModelProviderError(
+                _provider_error_reason(current), status_code=504
+            )
+        if isinstance(
+            current, (openai.APIConnectionError, anthropic.APIConnectionError)
+        ):
+            return LanguageModelProviderError(_provider_error_reason(current))
+        # pop() takes the last item: check __cause__ before __context__, and
+        # skip the context when "raise ... from" suppressed it
+        if not current.__suppress_context__:
+            stack.append(current.__context__)
+        stack.append(current.__cause__)
+    return None
+
+
 async def run_agent(agent: "AgentBase", message_request, schema: str):
-    return await anyio.to_thread.run_sync(
-        agent.process_message, message_request, schema, limiter=AGENT_RUN_LIMITER
-    )
+    try:
+        return await anyio.to_thread.run_sync(
+            agent.process_message, message_request, schema, limiter=AGENT_RUN_LIMITER
+        )
+    except Exception as error:
+        mapped = _as_provider_error(error)
+        if mapped is None:
+            raise
+        agent_type = getattr(agent, "agent_type", type(agent).__name__)
+        logging.getLogger(__name__).warning(
+            f"Language model provider error for agent type '{agent_type}': "
+            f"{mapped.detail}"
+        )
+        raise mapped from error
 
 
 class DecisionState(MessagesState):
@@ -280,13 +422,36 @@ class AgentBase(ABC):
             guardrail_kwargs["timeout"] = float(lm_settings_dict["timeout"])
 
         if integration.integration_type == "openai_api_v1":
-            return StructuredOutputChatOpenAI(
+            structured_output_method = _structured_output_method(lm_settings_dict)
+            chat_model = StructuredOutputChatOpenAI(
                 model_name=language_model_tag,
                 openai_api_base=api_endpoint,
                 openai_api_key=api_key,
-                structured_output_method=_structured_output_method(lm_settings_dict),
+                structured_output_method=structured_output_method,
                 **guardrail_kwargs,
             )
+            if structured_output_method is None:
+
+                def save_structured_output_fallback(method: str):
+                    if "structured_output_method" in lm_settings_dict:
+                        self.language_model_setting_service.update_by_key(
+                            language_model_id=language_model.id,
+                            setting_key="structured_output_method",
+                            setting_value=method,
+                            schema=schema,
+                        )
+                    else:
+                        self.language_model_setting_service.create_language_model_setting(
+                            language_model_id=language_model.id,
+                            setting_key="structured_output_method",
+                            setting_value=method,
+                            schema=schema,
+                        )
+
+                chat_model.on_structured_output_fallback = (
+                    save_structured_output_fallback
+                )
+            return chat_model
         elif integration.integration_type == "xai_api_v1":
             return ChatXAI(
                 model=language_model_tag,
@@ -315,11 +480,14 @@ class AgentBase(ABC):
         lm_settings = self.language_model_setting_service.get_language_model_settings(
             language_model.id, schema
         )
-        client_kwargs = {
-            "timeout": float(setting.setting_value)
-            for setting in lm_settings
-            if setting.setting_key == "timeout"
+        lm_settings_dict = {
+            setting.setting_key: setting.setting_value for setting in lm_settings
         }
+        client_kwargs = (
+            {"timeout": float(lm_settings_dict["timeout"])}
+            if "timeout" in lm_settings_dict
+            else {}
+        )
 
         return OpenAI(
             api_key=api_key,
@@ -818,6 +986,16 @@ class WebAgentBase(WorkflowAgentBase, ABC):
             language_model_tag = language_model.language_model_tag
 
         if integration.integration_type == "openai_api_v1":
+            lm_settings_dict = {
+                setting.setting_key: setting.setting_value
+                for setting in self.language_model_setting_service.get_language_model_settings(
+                    language_model.id, schema
+                )
+            }
+            # browser_use always sends response_format; a structured output
+            # method override marks engines without it, so the schema goes in
+            # the system prompt instead
+            schema_in_prompt = _structured_output_method(lm_settings_dict) is not None
             return BrowserChatOpenAI(
                 model=language_model_tag,
                 base_url=api_endpoint,
@@ -825,6 +1003,8 @@ class WebAgentBase(WorkflowAgentBase, ABC):
                 temperature=1,
                 reasoning_effort="medium",
                 frequency_penalty=None,
+                dont_force_structured_output=schema_in_prompt,
+                add_schema_to_system_prompt=schema_in_prompt,
             )
         elif integration.integration_type == "anthropic_api_v1":
             return BrowserChatAnthropic(
@@ -848,6 +1028,7 @@ class WebAgentBase(WorkflowAgentBase, ABC):
             "Use this tool to interact with web browsers. Input should be a natural language description of
             what you want to do with the browser, such as 'Go to google.com and search for browser-use', or 'Navigate
             to Reddit and find the top post about AI'."
+            The result reports "success" and any "errors"; if success is false, tell the user the browser task failed and why instead of answering from memory.
             """
 
             self.task_notification_service.publish_update(
@@ -868,14 +1049,17 @@ class WebAgentBase(WorkflowAgentBase, ABC):
             try:
                 asyncio.set_event_loop(loop)
                 result = loop.run_until_complete(browser_agent.run())
-                json_result = json.dumps({"result_content": result.final_result()})
+                json_result = format_browser_result(result)
 
             finally:
                 loop.close()
 
-            self.logger.info(
-                f"Browser tool completed successfully, result: {json_result}"
-            )
+            if json.loads(json_result)["success"]:
+                self.logger.info(
+                    f"Browser tool completed successfully, result: {json_result}"
+                )
+            else:
+                self.logger.warning(f"Browser tool failed, result: {json_result}")
 
             return json_result
 

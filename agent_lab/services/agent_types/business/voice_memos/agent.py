@@ -293,8 +293,11 @@ class VoiceMemosAgent(SupervisedWorkflowAgentBase):
                 {"role": "system", "content": coordinator_system_prompt},
                 {
                     "role": "user",
+                    # a fixed instruction, not the user query: analysis requests
+                    # conflict with the transcribe-only system prompt and make the
+                    # audio model refuse; the planner receives the query instead
                     "content": [
-                        {"type": "text", "text": query},
+                        {"type": "text", "text": "Transcribe this audio."},
                         {
                             "type": "input_audio",
                             "input_audio": {

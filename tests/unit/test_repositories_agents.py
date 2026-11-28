@@ -246,8 +246,11 @@ class TestDatabaseSchemaName:
             "1abc",
             "",
             "id_" + "a" * 61,
+            "id_é",
+            "id_١",
         ],
     )
     def test_non_identifier_schema_is_rejected(self, schema):
+        db = self._db()
         with pytest.raises(ValueError):
-            self._db().sanitize_schema_name(schema)
+            db.sanitize_schema_name(schema)

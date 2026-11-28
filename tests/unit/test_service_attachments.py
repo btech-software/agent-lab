@@ -173,10 +173,9 @@ class TestCreateAttachmentWithFile:
         markitdown_cls.return_value.convert.return_value.text_content = "parsed"
         repo.add.side_effect = RuntimeError("db down")
 
+        upload = _upload_file("application/pdf", "doc.pdf")
         with pytest.raises(RuntimeError):
-            await service.create_attachment_with_file(
-                file=_upload_file("application/pdf", "doc.pdf"), schema="test"
-            )
+            await service.create_attachment_with_file(file=upload, schema="test")
 
         assert list(tmp_path.iterdir()) == []
 

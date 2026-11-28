@@ -78,8 +78,10 @@ class TestDiscoverableAgent:
 
     def test_duplicate_type_different_class_raises(self):
         discoverable_agent("dummy_type")(make_agent_class())
+        cls = make_agent_class()
+        decorate = discoverable_agent("dummy_type")
         with pytest.raises(ValueError, match="already registered"):
-            discoverable_agent("dummy_type")(make_agent_class())
+            decorate(cls)
 
     def test_same_class_reregistration_is_idempotent(self):
         cls = make_agent_class()
@@ -88,8 +90,9 @@ class TestDiscoverableAgent:
         assert registration.get_descriptor("dummy_type").agent_cls is cls
 
     def test_non_agent_base_raises(self):
+        decorate = discoverable_agent("dummy_type")
         with pytest.raises(TypeError, match="AgentBase subclass"):
-            discoverable_agent("dummy_type")(object)
+            decorate(object)
 
     def test_extra_deps_recorded(self):
         discoverable_agent("dummy_type", extra_deps=("markets_service",))(
@@ -141,7 +144,9 @@ class TestAgentRegistry:
 
 
 class TestDiscovery:
-    def test_scan_packages_imports_modules_and_fires_decorators(self, tmp_path):
+    def test_scan_packages_imports_modules_and_fires_decorators(
+        self, tmp_path, monkeypatch
+    ):
         package_dir = tmp_path / "dummy_agents_pkg"
         package_dir.mkdir()
         (package_dir / "__init__.py").write_text("")
@@ -162,12 +167,11 @@ class TestDiscovery:
                         return None
             """)
         )
-        sys.path.insert(0, str(tmp_path))
+        monkeypatch.syspath_prepend(str(tmp_path))
         try:
             discovery.scan_packages(["dummy_agents_pkg"])
             assert registration.is_registered("scanned_dummy")
         finally:
-            sys.path.remove(str(tmp_path))
             sys.modules.pop("dummy_agents_pkg", None)
             sys.modules.pop("dummy_agents_pkg.agent", None)
 
@@ -327,8 +331,9 @@ class TestDiscoverableMcpRegistrar:
         assert descriptor.extra_deps == ("prompt_registry",)
 
     def test_non_registrar_raises(self):
+        decorate = discoverable_mcp_registrar()
         with pytest.raises(TypeError, match="McpRegistrar subclass"):
-            discoverable_mcp_registrar()(object)
+            decorate(object)
 
     def test_same_class_reregistration_is_idempotent(self):
         class Dummy(McpRegistrar):
@@ -402,8 +407,9 @@ class TestBuildRegistrars:
             def __init__(self, missing_dep):
                 self.missing_dep = missing_dep
 
+        container = FakeContainer()
         with pytest.raises(ConfigurationError) as exc_info:
-            bootstrap.build_registrars(FakeContainer())
+            bootstrap.build_registrars(container)
         assert "missing_dep" in exc_info.value.detail
         assert "NeedsMissing" in exc_info.value.detail
 

@@ -287,7 +287,9 @@ curl -s -X POST http://localhost:18000/integrations/create \
 Then bind a **language model** to it. Creating one seeds default settings —
 `embeddings` (`text-embedding-3-large` for `openai_api_v1` integrations) and
 `structured_output_method` (`default`) — which you can override with
-`/llms/update_setting`:
+`/llms/update_setting`. With `default`, a model whose engine rejects
+`response_format` switches to `function_calling` automatically and the setting
+is saved.
 
 ```bash
 curl -s -X POST http://localhost:18000/llms/create \

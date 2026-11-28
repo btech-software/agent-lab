@@ -236,7 +236,7 @@ def setup_keycloak():
     return response.headers["Location"].rsplit("/", 1)[-1]
 
 
-@pytest.fixture(scope="function", autouse=True)
+@pytest.fixture(autouse=True)
 def set_access_token():
     user_credentials = {
         "client_id": "test-client",
@@ -254,7 +254,7 @@ def set_access_token():
 
 
 @pytest.fixture(scope="session", autouse=True)
-def test_config(request):
+def test_config():
     keycloak.start()
     ollama.start()
     postgres.start()
@@ -262,18 +262,16 @@ def test_config(request):
     vault.start()
     cdp.start()
 
-    def remove_container():
+    try:
+        test_user_id = setup_keycloak()
+        setup_ollama()
+        setup_postgres(test_user_id)
+
+        yield
+    finally:
         keycloak.stop()
         ollama.stop()
         postgres.stop()
         redis.stop()
         vault.stop()
         cdp.stop()
-
-    request.addfinalizer(remove_container)
-
-    test_user_id = setup_keycloak()
-    setup_ollama()
-    setup_postgres(test_user_id)
-
-    yield

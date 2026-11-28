@@ -25,11 +25,16 @@ class LanguageModelBuilder:
         self._api_key = SIMULATION_LLM_API_KEY
         self._integration_type = "openai_api_v1"
         self._language_model_tag = SIMULATION_LLM_MODEL
+        # tool calling is the most portable structured output method across
+        # OpenAI compatible gateways; some engines reject response_format
+        self._structured_output_method = "function_calling"
 
     def with_integration(self, api_endpoint, api_key, integration_type):
         self._api_endpoint = api_endpoint
         self._api_key = api_key
         self._integration_type = integration_type
+        # an explicit provider keeps its library default structured output
+        self._structured_output_method = None
         return self
 
     def with_model_tag(self, language_model_tag):
@@ -79,4 +84,15 @@ class LanguageModelBuilder:
                 "setting_value": "bge-m3",
             },
         )
+
+        if self._structured_output_method:
+            self._client.post(
+                url="/llms/update_setting",
+                headers=headers,
+                json={
+                    "language_model_id": language_model_id,
+                    "setting_key": "structured_output_method",
+                    "setting_value": self._structured_output_method,
+                },
+            )
         return language_model_id

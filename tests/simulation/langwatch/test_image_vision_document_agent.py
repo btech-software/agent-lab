@@ -10,7 +10,7 @@ from tests.simulation.langwatch.runner import run_simulation
 
 @pytest.fixture
 def client():
-    yield TestClient(app)
+    return TestClient(app)
 
 
 @pytest.mark.agent_test

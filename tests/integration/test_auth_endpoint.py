@@ -11,7 +11,7 @@ from agent_lab.main import app
 
 @pytest.fixture
 def client():
-    yield TestClient(app)
+    return TestClient(app)
 
 
 @pytest.fixture
@@ -20,7 +20,7 @@ def container():
     load_config(cont, default_config_source())
     bind_agent_registry(cont)
     cont.init_resources()
-    yield cont
+    return cont
 
 
 class TestAuthEndpoints:

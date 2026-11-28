@@ -29,6 +29,18 @@ class ConfigurationError(HTTPException):
         )
 
 
+class LanguageModelProviderError(HTTPException):
+    def __init__(
+        self, reason: str, provider_status: int | None = None, status_code: int = 502
+    ):
+        reason = reason[:500]
+        if provider_status is None:
+            detail = f"Language model provider error: {reason}"
+        else:
+            detail = f"Language model provider error ({provider_status}): {reason}"
+        super().__init__(status_code=status_code, detail=detail)
+
+
 class FileToLargeError(HTTPException):
     def __init__(self, file_size, max_size):
         super().__init__(

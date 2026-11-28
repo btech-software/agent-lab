@@ -39,5 +39,5 @@ class Message(MessageBase):
 
 
 class MessageExpanded(Message):
-    replies_to: Optional[Message]
-    attachment: Optional[Attachment]
+    replies_to: Optional[Message] = None
+    attachment: Optional[Attachment] = None

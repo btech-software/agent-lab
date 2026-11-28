@@ -6,7 +6,7 @@ from agent_lab.main import app
 
 @pytest.fixture
 def client():
-    yield TestClient(app)
+    return TestClient(app)
 
 
 def test_liveness_check(client):

@@ -302,7 +302,8 @@ class TestDefaultTools:
 
         await post_message(container, "a1", "hi")
 
-        assert threads and threads[0] is not threading.current_thread()
+        assert threads
+        assert threads[0] is not threading.current_thread()
 
 
 class TestReadPromptMcp:
@@ -320,8 +321,9 @@ class TestReadPromptMcp:
         registry = PromptRegistry()
         registry.register("known_prompt", lambda: "")
 
+        read_prompt = _read_prompt_mcp_fn(MagicMock(), registry)
         with pytest.raises(ValueError, match="known_prompt"):
-            await _read_prompt_mcp_fn(MagicMock(), registry)("unknown_prompt")
+            await read_prompt("unknown_prompt")
 
     def test_description_lists_registered_prompt_names(self):
         registry = PromptRegistry()

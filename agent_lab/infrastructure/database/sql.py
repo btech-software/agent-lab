@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 Base = declarative_base()
 
-_SCHEMA_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,62}")
+_SCHEMA_NAME_PATTERN = re.compile(r"[A-Za-z_]\w{0,62}", re.ASCII)
 
 
 def validate_schema_name(schema_name: str) -> str:
