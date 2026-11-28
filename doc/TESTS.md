@@ -112,6 +112,10 @@ output for the supervisor-based suites (browser automation, supervisor):
 | `SIMULATION_LLM_API_BASE` | none (required) | OpenAI-compatible endpoint serving the model |
 | `SIMULATION_LLM_API_KEY` | `dummy-key` | API key, if the endpoint requires one |
 
+The simulation make targets load the repo-root `.env` via `uv run --env-file .env`,
+so these variables (and the platform credentials) can be defined there. Variables
+already exported in the shell keep precedence, matching `load_dotenv`.
+
 ## Setting up the evaluation platforms
 
 `make test_simulations` (and the per-track targets) run the

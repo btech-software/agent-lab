@@ -818,6 +818,16 @@ class WebAgentBase(WorkflowAgentBase, ABC):
             language_model_tag = language_model.language_model_tag
 
         if integration.integration_type == "openai_api_v1":
+            lm_settings_dict = {
+                setting.setting_key: setting.setting_value
+                for setting in self.language_model_setting_service.get_language_model_settings(
+                    language_model.id, schema
+                )
+            }
+            # browser_use always sends response_format; a structured output
+            # method override marks engines without it, so the schema goes in
+            # the system prompt instead
+            schema_in_prompt = _structured_output_method(lm_settings_dict) is not None
             return BrowserChatOpenAI(
                 model=language_model_tag,
                 base_url=api_endpoint,
@@ -825,6 +835,8 @@ class WebAgentBase(WorkflowAgentBase, ABC):
                 temperature=1,
                 reasoning_effort="medium",
                 frequency_penalty=None,
+                dont_force_structured_output=schema_in_prompt,
+                add_schema_to_system_prompt=schema_in_prompt,
             )
         elif integration.integration_type == "anthropic_api_v1":
             return BrowserChatAnthropic(

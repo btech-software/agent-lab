@@ -771,6 +771,19 @@ class TestWebAgentBase:
         )
 
         assert chat_model.model == "gpt-4o"
+        assert chat_model.dont_force_structured_output is False
+
+    def test_get_browser_chat_model_structured_output_override(self):
+        # engines without response_format support get the schema in the prompt
+        agent = self._agent("openai_api_v1")
+        agent.language_model_setting_service.get_language_model_settings.return_value = [
+            _setting("structured_output_method", "function_calling"),
+        ]
+
+        chat_model = agent.get_browser_chat_model("agent-1", "test")
+
+        assert chat_model.dont_force_structured_output is True
+        assert chat_model.add_schema_to_system_prompt is True
 
     def test_get_browser_chat_model_anthropic(self):
         chat_model = self._agent("anthropic_api_v1").get_browser_chat_model(
@@ -1653,6 +1666,26 @@ class TestVoiceMemosAgent:
         assert command.goto == "planner"
         assert command.update["transcription"] == "the transcript"
         agent.is_yes.assert_not_called()
+
+    def test_get_coordinator_audio_request_omits_user_query(self):
+        # the user query conflicts with the transcribe-only system prompt and
+        # makes the audio model refuse; the planner receives the query instead
+        agent = self._agent()
+        agent.attachment_service.get_attachment_by_id.return_value = MagicMock(
+            raw_content=b"audio-bytes"
+        )
+        openai_client = MagicMock()
+        openai_client.chat.completions.create.return_value.choices = [
+            MagicMock(message=MagicMock(content="the transcript"))
+        ]
+        agent.get_openai_client = MagicMock(return_value=openai_client)
+
+        agent.get_coordinator(
+            self._state(attachment_id="att-1", query="identify stakeholders")
+        )
+
+        messages = openai_client.chat.completions.create.call_args.kwargs["messages"]
+        assert "identify stakeholders" not in str(messages)
 
     def test_get_planner(self):
         agent = self._agent()
