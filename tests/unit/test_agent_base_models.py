@@ -2,8 +2,11 @@ import json
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
+import httpx
+import openai
 import pytest
 from langchain_anthropic import ChatAnthropic
+from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
@@ -63,6 +66,50 @@ def _message_request(attachment_id=None) -> MessageRequest:
         agent_id="agent-1",
         attachment_id=attachment_id,
     )
+
+
+def _bad_request(message: str) -> openai.BadRequestError:
+    return openai.BadRequestError(
+        message,
+        response=httpx.Response(400, request=httpx.Request("POST", "http://x")),
+        body=None,
+    )
+
+
+def _engine(primary_error, fallback=None):
+    """Fake ChatOpenAI.with_structured_output: the library default fails with
+    primary_error; method="function_calling" answers or fails with fallback."""
+
+    def fake(schema=None, **kwargs):
+        def raise_error(error):
+            def boom(_):
+                raise error
+
+            return RunnableLambda(boom)
+
+        if kwargs.get("method") == "function_calling":
+            if isinstance(fallback, BaseException):
+                return raise_error(fallback)
+            return RunnableLambda(lambda _: fallback)
+        return raise_error(primary_error)
+
+    return fake
+
+
+def _agent_with_language_model(settings):
+    agent = _make_agent("openai_api_v1")
+    language_model = MagicMock()
+    language_model.id = "lm-1"
+    language_model.language_model_tag = "m"
+    integration = MagicMock()
+    integration.integration_type = "openai_api_v1"
+    agent.get_language_model_integration = MagicMock(
+        return_value=(language_model, integration)
+    )
+    agent.language_model_setting_service.get_language_model_settings.return_value = (
+        settings
+    )
+    return agent, language_model
 
 
 class TestGetChatModel:
@@ -148,7 +195,9 @@ class TestGetChatModel:
 
         agent.get_chat_model("agent-1", "test", "gpt-4o").with_structured_output(dict)
 
-        parent_method.assert_called_once_with(dict)
+        # "default" keeps the library default for the first attempt
+        assert "method" not in parent_method.call_args_list[0].kwargs
+        assert parent_method.call_args_list[1].kwargs["method"] == "function_calling"
 
     @patch.object(ChatOpenAI, "with_structured_output")
     def test_structured_output_without_setting_keeps_default(self, parent_method):
@@ -156,8 +205,9 @@ class TestGetChatModel:
 
         agent.get_chat_model("agent-1", "test", "gpt-4o").with_structured_output(dict)
 
-        # no method passed: the library default applies
-        parent_method.assert_called_once_with(dict)
+        # no method passed: the library default applies to the first attempt
+        assert "method" not in parent_method.call_args_list[0].kwargs
+        assert parent_method.call_args_list[1].kwargs["method"] == "function_calling"
 
     @patch.object(ChatOpenAI, "with_structured_output")
     def test_structured_output_retries_when_model_skips_it(self, parent_method):
@@ -194,15 +244,165 @@ class TestGetChatModel:
         assert len(calls) == STRUCTURED_OUTPUT_ATTEMPTS
 
     @patch.object(ChatOpenAI, "with_structured_output")
-    def test_structured_output_include_raw_is_not_wrapped(self, parent_method):
+    def test_fallback_on_unsupported_response_format(self, parent_method):
+        parent_method.side_effect = _engine(
+            _bad_request(
+                "structured output (response_format and the guided_* fields) "
+                "is not supported by this engine yet"
+            ),
+            fallback={"answer": "ok"},
+        )
+        chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
+        chat_model.on_structured_output_fallback = callback = MagicMock()
+
+        assert chat_model.with_structured_output(dict).invoke("q") == {"answer": "ok"}
+        assert parent_method.call_args_list[-1].kwargs["method"] == "function_calling"
+        callback.assert_called_once_with("function_calling")
+
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_fallback_ignores_unrelated_bad_request(self, parent_method):
+        parent_method.side_effect = _engine(
+            _bad_request("maximum context length exceeded")
+        )
+        chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
+        chat_model.on_structured_output_fallback = callback = MagicMock()
+
+        with pytest.raises(openai.BadRequestError):
+            chat_model.with_structured_output(dict).invoke("q")
+        callback.assert_not_called()
+
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_fallback_not_used_with_explicit_method_setting(self, parent_method):
+        agent = _make_agent("openai_api_v1")
+        agent.language_model_setting_service.get_language_model_settings.return_value = [
+            _setting("structured_output_method", "json_schema"),
+        ]
+        parent_method.side_effect = _engine(
+            _bad_request(
+                "structured output (response_format and the guided_* fields) "
+                "is not supported by this engine yet"
+            )
+        )
+        chat_model = agent.get_chat_model("agent-1", "test", "m")
+        chat_model.on_structured_output_fallback = callback = MagicMock()
+
+        with pytest.raises(openai.BadRequestError):
+            chat_model.with_structured_output(dict).invoke("q")
+        callback.assert_not_called()
+
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_fallback_switches_instance_method(self, parent_method):
+        parent_method.side_effect = _engine(
+            _bad_request(
+                "structured output (response_format and the guided_* fields) "
+                "is not supported by this engine yet"
+            ),
+            fallback={"answer": "ok"},
+        )
+        chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
+        chat_model.on_structured_output_fallback = callback = MagicMock()
+
+        assert chat_model.with_structured_output(dict).invoke("q") == {"answer": "ok"}
+        assert chat_model.with_structured_output(dict).invoke("q") == {"answer": "ok"}
+        assert callback.call_count == 1
+        assert chat_model.structured_output_method == "function_calling"
+        # the second call builds only the function_calling runnable, no primary
+        assert parent_method.call_count == 3
+        assert parent_method.call_args_list[-1].kwargs["method"] == "function_calling"
+
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_fallback_error_propagates(self, parent_method):
+        parent_method.side_effect = _engine(
+            _bad_request(
+                "structured output (response_format and the guided_* fields) "
+                "is not supported by this engine yet"
+            ),
+            fallback=_bad_request("tools not supported"),
+        )
+        chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
+        chat_model.on_structured_output_fallback = callback = MagicMock()
+
+        with pytest.raises(openai.BadRequestError, match="tools not supported"):
+            chat_model.with_structured_output(dict).invoke("q")
+        callback.assert_called_once_with("function_calling")
+
+    def test_fallback_updates_existing_setting(self):
+        agent, language_model = _agent_with_language_model(
+            [_setting("structured_output_method", "default")]
+        )
+        chat_model = agent.get_chat_model("agent-1", "test", "m")
+
+        chat_model.on_structured_output_fallback("function_calling")
+
+        agent.language_model_setting_service.update_by_key.assert_called_once_with(
+            language_model_id=language_model.id,
+            setting_key="structured_output_method",
+            setting_value="function_calling",
+            schema="test",
+        )
+
+    def test_fallback_creates_missing_setting(self):
+        agent, language_model = _agent_with_language_model([])
+        chat_model = agent.get_chat_model("agent-1", "test", "m")
+
+        chat_model.on_structured_output_fallback("function_calling")
+
+        service = agent.language_model_setting_service
+        service.create_language_model_setting.assert_called_once_with(
+            language_model_id=language_model.id,
+            setting_key="structured_output_method",
+            setting_value="function_calling",
+            schema="test",
+        )
+        service.update_by_key.assert_not_called()
+
+    def test_explicit_setting_has_no_fallback_callback(self):
+        agent, _ = _agent_with_language_model(
+            [_setting("structured_output_method", "function_calling")]
+        )
+        chat_model = agent.get_chat_model("agent-1", "test", "m")
+
+        assert chat_model.on_structured_output_fallback is None
+
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_structured_output_include_raw_is_not_retried(self, parent_method):
+        calls = []
+
+        def primary(_):
+            calls.append(1)
+            raise OutputParserException("bad json")
+
+        parent_method.side_effect = lambda schema=None, **kwargs: RunnableLambda(
+            primary
+        )
         agent = _make_agent("openai_api_v1")
 
         runnable = agent.get_chat_model("agent-1", "test", "m").with_structured_output(
             dict, include_raw=True
         )
 
-        # callers asking for the raw output handle parsing failures themselves
-        assert runnable is parent_method.return_value
+        # callers asking for the raw output handle parsing failures themselves:
+        # the retry wrapper is skipped, so the parse error surfaces once
+        with pytest.raises(OutputParserException):
+            runnable.invoke("q")
+        assert len(calls) == 1
+
+    @patch.object(ChatOpenAI, "with_structured_output")
+    def test_include_raw_falls_back_on_unsupported_response_format(self, parent_method):
+        parent_method.side_effect = _engine(
+            _bad_request(
+                "structured output (response_format and the guided_* fields) "
+                "is not supported by this engine yet"
+            ),
+            fallback={"raw": None, "parsed": {"answer": "ok"}, "parsing_error": None},
+        )
+        chat_model = _make_agent("openai_api_v1").get_chat_model("agent-1", "test", "m")
+        chat_model.on_structured_output_fallback = callback = MagicMock()
+
+        result = chat_model.with_structured_output(dict, include_raw=True).invoke("q")
+
+        assert result["parsed"] == {"answer": "ok"}
+        callback.assert_called_once_with("function_calling")
 
     def test_unsupported_integration_type_raises(self):
         agent = _make_agent("ollama_api_v1")
