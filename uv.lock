@@ -737,7 +737,7 @@ requires-dist = [
     { name = "langgraph", specifier = "~=1.2.9" },
     { name = "langgraph-checkpoint-postgres", specifier = ">=3.1.1,<3.3.0" },
     { name = "langgraph-prebuilt", specifier = "~=1.1.0" },
-    { name = "langwatch", specifier = ">=1.0,<1.5" },
+    { name = "langwatch", specifier = ">=1.0,<2.1" },
     { name = "langwatch-scenario", specifier = ">=0.7.26,<1.8.0" },
     { name = "litellm", specifier = ">=1.88.6,<1.113.0" },
     { name = "markitdown", extras = ["all"], specifier = "~=0.1.5" },
@@ -3080,13 +3080,14 @@ wheels = [
 
 [[package]]
 name = "langwatch"
-version = "1.4.0"
+version = "2.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "attrs" },
     { name = "coolname" },
     { name = "deprecated" },
     { name = "httpx" },
+    { name = "langwatch-ksuid" },
     { name = "nanoid" },
     { name = "openinference-instrumentation-haystack" },
     { name = "openinference-instrumentation-langchain" },
@@ -3096,7 +3097,6 @@ dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-instrumentation-crewai" },
     { name = "opentelemetry-sdk" },
-    { name = "pksuid" },
     { name = "pydantic" },
     { name = "python-liquid" },
     { name = "pyyaml" },
@@ -3106,9 +3106,18 @@ dependencies = [
     { name = "tqdm" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/06/30/5b3d73b6b141fc5afed2055c05f851e48891067f88e249961103bc218b47/langwatch-1.4.0.tar.gz", hash = "sha256:75fa24d112a600d73267ae7c1b6f14cb3f139abe01dfa23f6f2797eccf378b71", size = 2644052, upload-time = "2026-09-06T15:58:18.839Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/37/68/54efe15207518297c1bf87014b31383210c2712c9e700d1b5524726ffbaa/langwatch-2.0.1.tar.gz", hash = "sha256:9e3eb51c165c196e2366a6d30ac93e08469c9f6875831f6bd644af3be4a51a88", size = 2748386, upload-time = "2026-11-19T15:03:49.37Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/12/e3/783bf06c551a4887dc582b0bec125d68b6e6a55cadb4f35012917293bb1e/langwatch-1.4.0-py3-none-any.whl", hash = "sha256:54cbbf46ead177d90829c77426ba0ce330e60c940982e797fdb3b98aef47010a", size = 4286539, upload-time = "2026-09-06T15:58:16.972Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/7f/432e5c283e3507df2723d0e9796ef6ee7f120d28371e0c7c8a9a031b06a2/langwatch-2.0.1-py3-none-any.whl", hash = "sha256:88a356f092ac2aebe68d5fdf5cac100c203dd637f2bc546b9ed5a4d4be12db68", size = 6355896, upload-time = "2026-11-19T15:03:47.47Z" },
+]
+
+[[package]]
+name = "langwatch-ksuid"
+version = "1.1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/23/e5/42aeed1a33f808c1bc7598f818ce76ac96af0a9031f822b8170ee1455d3c/langwatch_ksuid-1.1.0.tar.gz", hash = "sha256:076b903458e069ecc2d0701998994ec37e42177cf96482e607b722e7f5f65e12", size = 18304, upload-time = "2026-12-07T16:22:35.258Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3e/fa/3f87b4329bc7af0ef4c7ff32404fb3817afcbd70ad5f9470e559fc969d7c/langwatch_ksuid-1.1.0-py3-none-any.whl", hash = "sha256:5cc95991b82e6c66059a5d1d5cebf2e8566670b2d02823297a2e404ce2bb0c6c", size = 16371, upload-time = "2026-12-07T16:22:34.439Z" },
 ]
 
 [[package]]
