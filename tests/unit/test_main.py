@@ -13,6 +13,7 @@ from agent_lab.app_factory import (
     RouterMount,
     _setup_spa_fallback,
     _spa_auth_exclude_pattern,
+    setup_auth,
     setup_middleware,
 )
 from agent_lab.infrastructure.http.middleware import (
@@ -515,6 +516,26 @@ class TestPublicPathAuth:
     )
     def test_non_public_paths_still_require_auth(self, client, path):
         assert client.get(path).status_code == 401
+
+
+class TestAuthDisabled:
+    def test_get_user_is_anonymous_when_auth_disabled(self):
+        from fastapi import Depends
+        from fastapi_keycloak_middleware import get_user
+
+        container = MagicMock()
+        container.config.return_value = {"auth": {"enabled": False}}
+        application = FastAPI()
+
+        @application.get("/whoami")
+        async def whoami(user=Depends(get_user)):
+            return {"anonymous": user is None}
+
+        setup_auth(container, application, [])
+
+        response = TestClient(application).get("/whoami")
+        assert response.status_code == 200
+        assert response.json() == {"anonymous": True}
 
 
 class TestSpaAuthExclude:

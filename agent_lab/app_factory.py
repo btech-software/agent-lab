@@ -235,7 +235,34 @@ def setup_auth(container, application, mounts: List[RouterMount]):
 
     else:
         logger.warning("Authentication disabled")
+        from fastapi_keycloak_middleware import get_user
 
+        # fastapi-keycloak-middleware 2.x raises 401 from get_user when no
+        # middleware authenticated the request; with auth disabled every
+        # request is anonymous and endpoints fall back to the public schema.
+        application.dependency_overrides[get_user] = _anonymous_user
+
+
+def _anonymous_user() -> None:
+    return None
+
+
+DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024
+UPLOAD_MAX_BODY_BYTES = 11 * 1024 * 1024
+
+# The MCP OAuth proxy is mounted at /mcp, so its authorize/token/register
+# routes are served (and advertised in the metadata) under /mcp/.
+LOGIN_RATE_LIMIT = "10/minute"
+SESSION_RATE_LIMIT = "30/minute"
+MCP_AUTHORIZE_PATH = "/mcp/authorize"
+AUTH_RATE_LIMIT_RULES: dict[str, str] = {
+    "/auth/login": LOGIN_RATE_LIMIT,
+    "/auth/exchange": LOGIN_RATE_LIMIT,
+    "/auth/renew": SESSION_RATE_LIMIT,
+    MCP_AUTHORIZE_PATH: SESSION_RATE_LIMIT,
+    "/mcp/token": SESSION_RATE_LIMIT,
+    "/mcp/register": SESSION_RATE_LIMIT,
+}
 
 DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024
 UPLOAD_MAX_BODY_BYTES = 11 * 1024 * 1024
