@@ -2,6 +2,23 @@
 
 <!-- version list -->
 
+## v1.18.2 (2026-12-16)
+
+### Bug Fixes
+
+- Dec release 2 ([#456](https://github.com/btech-software/agent-lab/pull/456),
+  [`1ac0f37`](https://github.com/btech-software/agent-lab/commit/1ac0f37585f026f5ea23ef4858b6dda4c8c34df7))
+
+- Vulnerabilities adjusts pack 1 ([#456](https://github.com/btech-software/agent-lab/pull/456),
+  [`1ac0f37`](https://github.com/btech-software/agent-lab/commit/1ac0f37585f026f5ea23ef4858b6dda4c8c34df7))
+
+- Vulnerabilities adjusts pack 2 ([#456](https://github.com/btech-software/agent-lab/pull/456),
+  [`1ac0f37`](https://github.com/btech-software/agent-lab/commit/1ac0f37585f026f5ea23ef4858b6dda4c8c34df7))
+
+- Vulnerabilities adjusts pack 3 ([#456](https://github.com/btech-software/agent-lab/pull/456),
+  [`1ac0f37`](https://github.com/btech-software/agent-lab/commit/1ac0f37585f026f5ea23ef4858b6dda4c8c34df7))
+
+
 ## v1.18.1 (2026-12-16)
 
 ### Bug Fixes
