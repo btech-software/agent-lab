@@ -2,6 +2,36 @@
 
 <!-- version list -->
 
+## v1.18.1 (2026-12-16)
+
+### Bug Fixes
+
+- Vulnerabilities adjusts pack 1 ([#455](https://github.com/btech-software/agent-lab/pull/455),
+  [`409e730`](https://github.com/btech-software/agent-lab/commit/409e730549d89bb0ed812e63acf4ec306e144a16))
+
+### Build System
+
+- **deps**: Bump the uv-minor-patch group across 1 directory with 7 updates
+  ([#446](https://github.com/btech-software/agent-lab/pull/446),
+  [`88e8fa3`](https://github.com/btech-software/agent-lab/commit/88e8fa366f397f243b439525a8c55e6251049f9e))
+
+- **deps**: Bump the uv-minor-patch group with 14 updates
+  ([#451](https://github.com/btech-software/agent-lab/pull/451),
+  [`f098644`](https://github.com/btech-software/agent-lab/commit/f09864480340c25e3b10a4dc1ec58687f70f8696))
+
+- **deps**: Bump the uv-minor-patch group with 7 updates
+  ([#450](https://github.com/btech-software/agent-lab/pull/450),
+  [`62e6595`](https://github.com/btech-software/agent-lab/commit/62e6595d1f5608a7b8dffd86da744148b2e008bf))
+
+- **deps**: Update fastapi[standard] requirement
+  ([#453](https://github.com/btech-software/agent-lab/pull/453),
+  [`c566037`](https://github.com/btech-software/agent-lab/commit/c5660370cd0bb2198814feb1cd8c1daac49c9ecc))
+
+- **deps**: Update fastapi[standard] requirement
+  ([#447](https://github.com/btech-software/agent-lab/pull/447),
+  [`77fc99a`](https://github.com/btech-software/agent-lab/commit/77fc99a90e9c3863ee0f1f334a5c3af4012815e7))
+
+
 ## v1.18.0 (2026-11-28)
 
 ### Bug Fixes

@@ -264,6 +264,23 @@ AUTH_RATE_LIMIT_RULES: dict[str, str] = {
     "/mcp/register": SESSION_RATE_LIMIT,
 }
 
+DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024
+UPLOAD_MAX_BODY_BYTES = 11 * 1024 * 1024
+
+# The MCP OAuth proxy is mounted at /mcp, so its authorize/token/register
+# routes are served (and advertised in the metadata) under /mcp/.
+LOGIN_RATE_LIMIT = "10/minute"
+SESSION_RATE_LIMIT = "30/minute"
+MCP_AUTHORIZE_PATH = "/mcp/authorize"
+AUTH_RATE_LIMIT_RULES: dict[str, str] = {
+    "/auth/login": LOGIN_RATE_LIMIT,
+    "/auth/exchange": LOGIN_RATE_LIMIT,
+    "/auth/renew": SESSION_RATE_LIMIT,
+    MCP_AUTHORIZE_PATH: SESSION_RATE_LIMIT,
+    "/mcp/token": SESSION_RATE_LIMIT,
+    "/mcp/register": SESSION_RATE_LIMIT,
+}
+
 # Framework paths that must stay behind auth (or keep their own auth) even
 # though they are not RouterMounts: the MCP server, the OpenAPI docs, and the
 # branding/static-logo route.
