@@ -252,10 +252,10 @@ class TestCreateAttachmentWithFile:
         service, repo, *_ = attachment_service
         parse_mock.side_effect = DocumentParseError("parser exited with code -9")
 
+        upload = _upload_file("application/pdf", "a.pdf")
+
         with pytest.raises(FileProcessingError) as exc:
-            await service.create_attachment_with_file(
-                file=_upload_file("application/pdf", "a.pdf"), schema="test"
-            )
+            await service.create_attachment_with_file(file=upload, schema="test")
 
         assert exc.value.status_code == 422
         repo.add.assert_not_called()

@@ -587,7 +587,8 @@ class TestRateLimit:
         assert [r.status_code for r in responses] == [200, 200, 429]
         assert responses[2].json() == {"detail": "Too many requests"}
         retry_after = responses[2].headers["Retry-After"]
-        assert retry_after.isdigit() and int(retry_after) >= 1
+        assert retry_after.isdigit()
+        assert int(retry_after) >= 1
 
     def test_unlisted_path_not_limited(self):
         client = TestClient(self._app())

@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import sys
 
 from sqlalchemy import exists
@@ -8,6 +9,8 @@ from sqlalchemy.sql import text
 
 from agent_lab.domain.models import Agent, Integration, LanguageModel, Message
 from agent_lab.infrastructure.database.sql import Database
+
+DB_URL_ENV = "AGENT_LAB_DB_URL"
 
 
 def repair_dangling_references(
@@ -84,13 +87,22 @@ def list_tenant_schemas(db: Database) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Repair dangling references in every tenant schema."
+        description=(
+            "Repair dangling references in every tenant schema. "
+            f"Reads the database URL from the {DB_URL_ENV} environment variable."
+        )
     )
-    parser.add_argument("--db-url", required=True)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
-    db = Database(args.db_url)
+    # The URL carries credentials: take it from the environment, never argv
+    # (visible in process listings and shell history).
+    db_url = os.environ.get(DB_URL_ENV, "").strip()
+    if not db_url:
+        print(f"{DB_URL_ENV} is not set", file=sys.stderr)
+        return 2
+
+    db = Database(db_url)
     try:
         for schema in list_tenant_schemas(db):
             counts = repair_dangling_references(db, schema, dry_run=args.dry_run)

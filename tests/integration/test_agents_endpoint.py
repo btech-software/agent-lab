@@ -10,9 +10,11 @@ from agent_lab.core.config import default_config_source, load_config
 from agent_lab.core.container import Container
 from agent_lab.domain.models import Agent, Integration, LanguageModel, Message
 from agent_lab.infrastructure.database.repair import (
+    DB_URL_ENV,
     list_tenant_schemas,
     repair_dangling_references,
 )
+from agent_lab.infrastructure.database.repair import main as repair_main
 from agent_lab.infrastructure.database.sql import Database
 from agent_lab.main import app
 from agent_lab.services.tasks import TaskProgress
@@ -622,3 +624,20 @@ class TestRepairDanglingReferences:
 
     def test_list_tenant_schemas_includes_seeded_schema(self, db):
         assert self.SCHEMA in list_tenant_schemas(db)
+
+    def test_main_requires_db_url_env(self, monkeypatch, capsys):
+        monkeypatch.delenv(DB_URL_ENV, raising=False)
+
+        assert repair_main([]) == 2
+        assert DB_URL_ENV in capsys.readouterr().err
+
+    def test_main_dry_run_reads_db_url_from_env(self, db, monkeypatch, capsys):
+        monkeypatch.setenv(DB_URL_ENV, db.engine.url.render_as_string(False))
+        before = self._state(db)
+
+        assert repair_main(["--dry-run"]) == 0
+
+        out = capsys.readouterr().out
+        assert f"{self.SCHEMA} " in out
+        assert "postgres:postgres" not in out
+        assert self._state(db) == before

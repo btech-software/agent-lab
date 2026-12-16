@@ -21,6 +21,7 @@ UPSTREAM_TIMEOUT_SECONDS = 10
 CONSUMED_REFRESH_KEY_PREFIX = "auth:consumed_refresh:"
 DEFAULT_REFRESH_TTL_SECONDS = 2592000
 
+_IDP_REQUEST_FAILED = "Identity provider request failed: %s"
 _TOKEN_NOT_FOUND = "Access token or refresh token not found in response"
 
 
@@ -170,7 +171,7 @@ class AuthService:
                 raise AuthenticationError("Service account token not found in response")
             return token
         except requests.exceptions.RequestException as exc:
-            logger.warning("Identity provider request failed: %s", exc)
+            logger.warning(_IDP_REQUEST_FAILED, exc)
             raise IdentityProviderError()
 
     def get_user_profile(self, user_id: str) -> UserProfileResponse:
@@ -191,7 +192,7 @@ class AuthService:
                 last_name=data.get("lastName", ""),
             )
         except requests.exceptions.RequestException as exc:
-            logger.warning("Identity provider request failed: %s", exc)
+            logger.warning(_IDP_REQUEST_FAILED, exc)
             raise IdentityProviderError()
 
     def update_user_profile(
@@ -231,8 +232,8 @@ class AuthService:
                 raise AuthenticationError(
                     "409: A user with this email or username already exists"
                 )
-            logger.warning("Identity provider request failed: %s", exc)
+            logger.warning(_IDP_REQUEST_FAILED, exc)
             raise IdentityProviderError()
         except requests.exceptions.RequestException as exc:
-            logger.warning("Identity provider request failed: %s", exc)
+            logger.warning(_IDP_REQUEST_FAILED, exc)
             raise IdentityProviderError()

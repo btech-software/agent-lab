@@ -242,13 +242,16 @@ UPLOAD_MAX_BODY_BYTES = 11 * 1024 * 1024
 
 # The MCP OAuth proxy is mounted at /mcp, so its authorize/token/register
 # routes are served (and advertised in the metadata) under /mcp/.
+LOGIN_RATE_LIMIT = "10/minute"
+SESSION_RATE_LIMIT = "30/minute"
+MCP_AUTHORIZE_PATH = "/mcp/authorize"
 AUTH_RATE_LIMIT_RULES: dict[str, str] = {
-    "/auth/login": "10/minute",
-    "/auth/exchange": "10/minute",
-    "/auth/renew": "30/minute",
-    "/mcp/authorize": "30/minute",
-    "/mcp/token": "30/minute",
-    "/mcp/register": "30/minute",
+    "/auth/login": LOGIN_RATE_LIMIT,
+    "/auth/exchange": LOGIN_RATE_LIMIT,
+    "/auth/renew": SESSION_RATE_LIMIT,
+    MCP_AUTHORIZE_PATH: SESSION_RATE_LIMIT,
+    "/mcp/token": SESSION_RATE_LIMIT,
+    "/mcp/register": SESSION_RATE_LIMIT,
 }
 
 # Framework paths that must stay behind auth (or keep their own auth) even
@@ -388,6 +391,7 @@ def setup_middleware(container: Container, application: FastAPI):
             rules=AUTH_RATE_LIMIT_RULES,
             storage_uri=rate_limit.get("storage_uri") or config["broker"]["url"],
         )
+    application.add_middleware(SecurityHeadersMiddleware)
     if origins:
         application.add_middleware(
             CORSMiddleware,
@@ -396,7 +400,6 @@ def setup_middleware(container: Container, application: FastAPI):
             allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
         )
-    application.add_middleware(SecurityHeadersMiddleware)
 
 
 def setup_mcp_slash_rewrite(application: FastAPI):
@@ -422,7 +425,7 @@ def setup_mcp_authorize_resource_rewrite(container: Container, application: Fast
 
     @application.middleware("http")
     async def mcp_authorize_resource_rewrite(request: Request, call_next):
-        if request.url.path == "/mcp/authorize":
+        if request.url.path == MCP_AUTHORIZE_PATH:
             items = list(request.query_params.multi_items())
             if any(k == "resource" and is_bare(v) for k, v in items):
                 rewritten = [
@@ -440,14 +443,14 @@ def setup_mcp_authorize_state_check(container: Container, application: FastAPI):
 
     @application.middleware("http")
     async def mcp_authorize_state_check(request: Request, call_next):
-        if request.url.path == "/mcp/authorize" and request.method != "GET":
+        if request.url.path == MCP_AUTHORIZE_PATH and request.method != "GET":
             return JSONResponse(
                 status_code=405,
                 content={"detail": "Method not allowed"},
                 headers={"Allow": "GET"},
             )
         if (
-            request.url.path == "/mcp/authorize"
+            request.url.path == MCP_AUTHORIZE_PATH
             and request.query_params.get("state", "").strip() == ""
         ):
             return JSONResponse(

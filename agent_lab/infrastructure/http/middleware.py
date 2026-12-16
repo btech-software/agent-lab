@@ -11,6 +11,8 @@ from starlette.responses import JSONResponse
 
 logger = logging.getLogger(__name__)
 
+HTTP_RESPONSE_START = "http.response.start"
+
 SECURITY_HEADERS: dict[str, str] = {
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
     "X-Content-Type-Options": "nosniff",
@@ -32,7 +34,7 @@ class SecurityHeadersMiddleware:
             return
 
         async def send_with_headers(message):
-            if message["type"] == "http.response.start":
+            if message["type"] == HTTP_RESPONSE_START:
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS.items():
                     headers.setdefault(name, value)
@@ -53,6 +55,40 @@ def _is_body_too_large(exc: BaseException) -> bool:
     return False
 
 
+def _declared_too_large(scope, limit: int) -> bool:
+    declared = dict(scope["headers"]).get(b"content-length")
+    return declared is not None and declared.isdigit() and int(declared) > limit
+
+
+class _BodyGuard:
+    """Per-request receive/send wrappers that count body bytes against a limit
+    and drop downstream response messages once the limit was exceeded."""
+
+    def __init__(self, receive, send, limit: int):
+        self._receive = receive
+        self._send = send
+        self.limit = limit
+        self.received = 0
+        self.started = False
+        self.exceeded = False
+
+    async def receive(self):
+        message = await self._receive()
+        if message["type"] == "http.request":
+            self.received += len(message.get("body", b""))
+            if self.received > self.limit:
+                self.exceeded = True
+                raise _BodyTooLarge()
+        return message
+
+    async def send(self, message):
+        if self.exceeded:
+            return
+        if message["type"] == HTTP_RESPONSE_START:
+            self.started = True
+        await self._send(message)
+
+
 class MaxBodySizeMiddleware:
     def __init__(self, app, default_max_bytes: int, path_limits: dict[str, int]):
         self.app = app
@@ -63,39 +99,15 @@ class MaxBodySizeMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         limit = self.path_limits.get(scope["path"], self.default_max_bytes)
-        declared = dict(scope["headers"]).get(b"content-length")
-        if declared is not None and declared.isdigit() and int(declared) > limit:
+        if _declared_too_large(scope, limit):
             return await self._reject(limit, scope, receive, send)
-        received = 0
-        started = False
-        exceeded = False
-
-        async def counting_receive():
-            nonlocal received, exceeded
-            message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
-                if received > limit:
-                    exceeded = True
-                    raise _BodyTooLarge()
-            return message
-
-        async def tracking_send(message):
-            nonlocal started
-            if exceeded:
-                return
-            if message["type"] == "http.response.start":
-                started = True
-            await send(message)
-
+        guard = _BodyGuard(receive, send, limit)
         try:
-            await self.app(scope, counting_receive, tracking_send)
+            await self.app(scope, guard.receive, guard.send)
         except BaseException as exc:
-            if not exceeded and not _is_body_too_large(exc):
+            if guard.started or not (guard.exceeded or _is_body_too_large(exc)):
                 raise
-            if started:
-                raise
-        if exceeded and not started:
+        if guard.exceeded and not guard.started:
             await self._reject(limit, scope, receive, send)
 
     @staticmethod
@@ -151,7 +163,7 @@ class RateLimitMiddleware:
             return await response(scope, receive, send)
 
         async def send_with_rate_headers(message):
-            if message["type"] == "http.response.start":
+            if message["type"] == HTTP_RESPONSE_START:
                 headers = MutableHeaders(scope=message)
                 for name, value in rate_headers.items():
                     headers[name] = value
