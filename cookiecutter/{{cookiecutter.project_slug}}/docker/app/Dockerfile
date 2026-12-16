@@ -22,4 +22,4 @@ USER app
 COPY {{ cookiecutter.package_name }} /app/{{ cookiecutter.package_name }}/
 COPY config-docker.yml /app/
 
-CMD ["/bin/bash", "-c", "/app/.venv/bin/python -m uvicorn {{ cookiecutter.package_name }}.main:app --host ${HOST} --port ${PORT} --workers ${WORKERS}"]
+CMD ["/bin/bash", "-c", "/app/.venv/bin/python -m uvicorn {{ cookiecutter.package_name }}.main:app --host ${HOST} --port ${PORT} --workers ${WORKERS} --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]

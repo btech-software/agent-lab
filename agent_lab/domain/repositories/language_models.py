@@ -4,7 +4,7 @@ from uuid import uuid4
 from typing_extensions import Iterator
 
 from agent_lab.domain.exceptions.base import NotFoundError
-from agent_lab.domain.models import LanguageModel, LanguageModelSetting
+from agent_lab.domain.models import Agent, LanguageModel, LanguageModelSetting
 from agent_lab.infrastructure.database.sql import Database
 
 
@@ -80,6 +80,9 @@ class LanguageModelRepository:
                 raise LanguageModelNotFoundError(language_model_id)
 
             entity.is_active = False
+            session.query(Agent).filter(
+                Agent.language_model_id == language_model_id
+            ).update({Agent.language_model_id: None}, synchronize_session=False)
             session.commit()
 
 

@@ -1,7 +1,7 @@
 import re
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing_extensions import List, Optional
 
 from agent_lab.domain.exceptions.base import InvalidFieldError
@@ -16,7 +16,7 @@ setting_value_too_long_description = (
 
 
 class AgentCreateRequest(BaseModel):
-    agent_name: str
+    agent_name: str = Field(max_length=255)
     agent_type: str
     language_model_id: Optional[str] = None
 
@@ -71,7 +71,7 @@ class AgentExpanded(Agent):
 
 class AgentUpdateRequest(BaseModel):
     agent_id: str
-    agent_name: str
+    agent_name: str = Field(max_length=255)
     language_model_id: Optional[str] = None
     agent_summary: Optional[str] = None
 

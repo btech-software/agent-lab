@@ -51,11 +51,16 @@ class PostMessageResult(BaseModel):
     )
 
 
+class McpIdentityError(PermissionError):
+    """Raised when an MCP access token carries no user identity."""
+
+
 def _get_mcp_schema() -> str:
     """Derive the tenant DB schema from the MCP access token."""
     access_token = get_access_token()
     if access_token is None:
         return "public"
     sub = access_token.claims.get("sub")
-    user_id = f"id_{sub}" if sub else None
-    return get_schema(user_id)
+    if not sub:
+        raise McpIdentityError("MCP access token carries no user identity")
+    return get_schema(f"id_{sub}")

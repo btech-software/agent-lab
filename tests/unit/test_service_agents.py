@@ -1,9 +1,14 @@
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import ValidationError
 
 from agent_lab.domain.models import Agent, LanguageModel
 from agent_lab.domain.repositories.language_models import LanguageModelNotFoundError
+from agent_lab.interface.api.agents.schema import (
+    AgentCreateRequest,
+    AgentUpdateRequest,
+)
 from agent_lab.services.agents import AgentService
 
 
@@ -171,6 +176,16 @@ class TestAgentService:
             )
 
         repo.update_agent.assert_not_called()
+
+    def test_agent_name_max_length(self):
+        with pytest.raises(ValidationError):
+            AgentCreateRequest(agent_name="a" * 256, agent_type="test_echo")
+        assert (
+            AgentCreateRequest(agent_name="a" * 255, agent_type="test_echo")
+        ).agent_name == "a" * 255
+        with pytest.raises(ValidationError):
+            AgentUpdateRequest(agent_id="x", agent_name="a" * 256)
+        assert AgentUpdateRequest(agent_id="x", agent_name="a" * 255)
 
 
 class TestTaskUpdatesWebsocketAuthorization:

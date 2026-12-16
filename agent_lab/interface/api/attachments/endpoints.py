@@ -234,6 +234,55 @@ async def download_attachment(
     return response
 
 
+@router.delete(
+    "/delete/{attachment_id}",
+    dependencies=[Depends(bearer_scheme)],
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete an attachment",
+    description="""
+    Permanently removes an attachment and any embeddings generated from it.
+
+    Messages that referenced the attachment are kept, without the attachment.
+
+    Parameters:
+    - `attachment_id` (path): The unique identifier of the attachment to delete.
+    """,
+    response_description="Attachment successfully deleted",
+    responses={
+        204: {"description": "Attachment successfully deleted"},
+        404: {
+            "description": "Attachment not found",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "Attachment with ID 'att_123456789' not found"
+                    }
+                }
+            },
+        },
+    },
+)
+@inject
+async def remove(
+    attachment_id: Annotated[
+        str,
+        Path(
+            ...,
+            description="Unique identifier of the attachment to delete",
+            examples=["att_123456789"],
+            min_length=1,
+            max_length=50,
+        ),
+    ],
+    attachment_service: Annotated[
+        AttachmentService, Depends(Provide[Container.attachment_service])
+    ],
+    user: Annotated[User, Depends(get_user)],
+):
+    schema = get_schema(user.id if user is not None else None)
+    attachment_service.delete_attachment_by_id(attachment_id, schema)
+
+
 @router.post(
     "/embeddings",
     dependencies=[Depends(bearer_scheme)],

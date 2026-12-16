@@ -3,6 +3,7 @@ from typing_extensions import Iterator
 from agent_lab.domain.exceptions.base import InvalidFieldError
 from agent_lab.domain.models import Message
 from agent_lab.domain.repositories.agents import AgentNotFoundError
+from agent_lab.domain.repositories.attachments import AttachmentNotFoundError
 from agent_lab.domain.repositories.messages import MessageRepository
 from agent_lab.services.agents import AgentService
 from agent_lab.services.attachments import AttachmentService
@@ -42,6 +43,15 @@ class MessageService:
         except AgentNotFoundError:
             raise InvalidFieldError(field_name="agent_id", reason="agent not found")
 
+        # verify attachment belongs to the caller's schema
+        if attachment_id is not None:
+            try:
+                self.attachment_service.get_attachment_by_id(attachment_id, schema)
+            except AttachmentNotFoundError:
+                raise InvalidFieldError(
+                    field_name="attachment_id", reason="attachment not found"
+                )
+
         return self.repository.add(
             message_role=message_role,
             message_content=message_content,
@@ -54,6 +64,7 @@ class MessageService:
 
     def delete_message_by_id(self, message_id: str, schema: str) -> None:
         message = self.get_message_by_id(message_id, schema)
+        # delete the reply first: deleting its parent cascades to the reply
+        self.repository.delete_by_id(message_id, schema)
         if message.replies_to is not None:
             self.repository.delete_by_id(message.replies_to, schema)
-        return self.repository.delete_by_id(message_id, schema)

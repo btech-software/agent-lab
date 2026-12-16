@@ -1,4 +1,5 @@
 import json
+import socket
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -14,7 +15,11 @@ from langchain_xai import ChatXAI
 from langgraph.constants import END
 from openai import OpenAI
 
-from agent_lab.domain.exceptions.base import ConfigurationError, ResourceNotFoundError
+from agent_lab.domain.exceptions.base import (
+    ConfigurationError,
+    InvalidFieldError,
+    ResourceNotFoundError,
+)
 from agent_lab.interface.api.messages.schema import Message, MessageRequest
 from agent_lab.services.agent_types.adaptive_rag.agent import AdaptiveRagAgent
 from agent_lab.services.agent_types.azure import AzureEntraIdOrganizationWorkflowBase
@@ -764,6 +769,24 @@ class TestAgentBaseHelpers:
             path="integration_int-1", raise_on_deleted_version=False
         )
 
+    def test_get_integration_credentials_rejects_private_endpoint(self):
+        agent = EchoAgent(agent_utils=MagicMock())
+        agent.allow_private_integration_endpoints = False
+        integration = MagicMock()
+        integration.id = "int-1"
+        agent.vault_client.secrets.kv.read_secret_version.return_value = {
+            "data": {"data": {"api_endpoint": "https://10.0.0.5/v1", "api_key": "k"}}
+        }
+
+        with patch(
+            "agent_lab.services.endpoint_guard.socket.getaddrinfo",
+            return_value=[
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))
+            ],
+        ):
+            with pytest.raises(InvalidFieldError):
+                agent.get_integration_credentials(integration)
+
     def test_get_embeddings_model(self, monkeypatch):
         monkeypatch.setenv("EMBEDDINGS_ENDPOINT", "http://embeddings:1234/v1")
         agent = _make_agent("openai_api_v1")
@@ -786,6 +809,51 @@ class TestAgentBaseHelpers:
         embeddings = agent.get_embeddings_model("agent-1", "test")
 
         assert embeddings.openai_api_base == "https://example.com"
+
+    def test_embeddings_override_skips_stored_endpoint_validation(self, monkeypatch):
+        monkeypatch.setenv("EMBEDDINGS_ENDPOINT", "http://embeddings:1234/v1")
+        agent = _make_agent("openai_api_v1")
+        del agent.get_integration_credentials
+        agent.allow_private_integration_endpoints = False
+        agent.vault_client.secrets.kv.read_secret_version.return_value = {
+            "data": {"data": {"api_endpoint": "https://10.0.0.5/v1", "api_key": "k"}}
+        }
+        agent.language_model_setting_service.get_language_model_settings.return_value = [
+            _setting("embeddings", "bge-m3")
+        ]
+
+        with patch(
+            "agent_lab.services.endpoint_guard.socket.getaddrinfo",
+            return_value=[
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))
+            ],
+        ):
+            embeddings = agent.get_embeddings_model("agent-1", "test")
+
+        assert embeddings.openai_api_base == "http://embeddings:1234/v1"
+
+    def test_embeddings_stored_private_endpoint_rejected_without_override(
+        self, monkeypatch
+    ):
+        monkeypatch.delenv("EMBEDDINGS_ENDPOINT", raising=False)
+        agent = _make_agent("openai_api_v1")
+        del agent.get_integration_credentials
+        agent.allow_private_integration_endpoints = False
+        agent.vault_client.secrets.kv.read_secret_version.return_value = {
+            "data": {"data": {"api_endpoint": "https://10.0.0.5/v1", "api_key": "k"}}
+        }
+        agent.language_model_setting_service.get_language_model_settings.return_value = [
+            _setting("embeddings", "bge-m3")
+        ]
+
+        with patch(
+            "agent_lab.services.endpoint_guard.socket.getaddrinfo",
+            return_value=[
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 443))
+            ],
+        ):
+            with pytest.raises(InvalidFieldError):
+                agent.get_embeddings_model("agent-1", "test")
 
     def test_get_openai_client(self):
         agent = _make_agent("openai_api_v1")

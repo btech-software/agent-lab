@@ -100,6 +100,41 @@ class TestIntegrationsEndpoints:
         assert response_2.status_code == 204
 
     @pytest.mark.asyncio
+    async def test_delete_integration_deletes_its_llms(self, client):
+        # given
+        integration_id = client.post(
+            url="/integrations/create",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            json={
+                "api_endpoint": "https://example.com",
+                "api_key": "an_invalid_key",
+                "integration_type": "openai_api_v1",
+            },
+        ).json()["id"]
+        llm_id = client.post(
+            url="/llms/create",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            json={
+                "integration_id": integration_id,
+                "language_model_tag": "any_tag",
+            },
+        ).json()["id"]
+
+        # when
+        delete_response = client.delete(
+            f"/integrations/delete/{integration_id}",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
+
+        # then
+        assert delete_response.status_code == 204
+        response = client.get(
+            f"/llms/{llm_id}",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
+        assert response.status_code == 404
+
+    @pytest.mark.asyncio
     async def test_delete_not_found(self, client):
         # given
         integration_id = "not_existing_id"

@@ -71,6 +71,21 @@ class VaultConfigSource(ConfigSource):
             },
             "vault": {"url": self.url, "token": self.token},
             "broker": {"url": app_secrets["broker_url"]},
+            "cors": {
+                "allow_origins": [
+                    o.strip()
+                    for o in app_secrets.get("cors_allow_origins", "").split(",")
+                    if o.strip()
+                ]
+            },
+            "security": {
+                "allow_private_integration_endpoints": str(
+                    app_secrets.get("allow_private_integration_endpoints", "")
+                )
+                .strip()
+                .lower()
+                == "true"
+            },
             # Vault holds only secrets, so static serving is a code convention:
             # enabled when a SPA build exists under STATIC_DIR (each app points
             # this at its own package dir; images without a frontend boot with

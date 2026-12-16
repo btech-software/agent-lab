@@ -1,9 +1,12 @@
 from typing_extensions import Iterator
 
+from agent_lab.domain.exceptions.base import InvalidFieldError
 from agent_lab.domain.models import LanguageModel
 from agent_lab.domain.repositories.language_models import LanguageModelRepository
 from agent_lab.services.integrations import IntegrationService
 from agent_lab.services.language_model_settings import LanguageModelSettingService
+
+NON_CHAT_INTEGRATION_TYPES = frozenset({"typesafe_api_v1"})
 
 
 class LanguageModelService:
@@ -32,6 +35,11 @@ class LanguageModelService:
         integration = self.integration_service.get_integration_by_id(
             integration_id, schema
         )
+        if integration.integration_type in NON_CHAT_INTEGRATION_TYPES:
+            raise InvalidFieldError(
+                "integration_id",
+                f"integration type {integration.integration_type} cannot back a language model; reference it from the jev_integration_id agent setting instead",
+            )
 
         # create language model
         language_model = self.repository.add(
@@ -94,6 +102,11 @@ class LanguageModelService:
         integration = self.integration_service.get_integration_by_id(
             integration_id, schema
         )
+        if integration.integration_type in NON_CHAT_INTEGRATION_TYPES:
+            raise InvalidFieldError(
+                "integration_id",
+                f"integration type {integration.integration_type} cannot back a language model; reference it from the jev_integration_id agent setting instead",
+            )
         return self.repository.update_language_model(
             language_model_id=language_model_id,
             language_model_tag=language_model_tag,

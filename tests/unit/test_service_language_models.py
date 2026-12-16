@@ -2,6 +2,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
+from agent_lab.domain.exceptions.base import InvalidFieldError
 from agent_lab.domain.models import Integration, LanguageModel
 from agent_lab.domain.repositories.integrations import IntegrationNotFoundError
 from agent_lab.services.language_models import LanguageModelService
@@ -147,6 +148,25 @@ class TestLanguageModelService:
             ]
         )
 
+    def test_create_language_model_rejects_typesafe_integration(self, lm_service):
+        service, repo, setting_service, integration_service = lm_service
+        integration = MagicMock(spec=Integration)
+        integration.id = "int-ts"
+        integration.integration_type = "typesafe_api_v1"
+        integration_service.get_integration_by_id.return_value = integration
+
+        with pytest.raises(InvalidFieldError) as exc_info:
+            service.create_language_model(
+                integration_id="int-ts",
+                language_model_tag="gpt-4",
+                schema="test",
+            )
+
+        assert exc_info.value.status_code == 400
+        assert "jev_integration_id" in exc_info.value.detail
+        repo.add.assert_not_called()
+        setting_service.create_language_model_setting.assert_not_called()
+
     def test_delete_language_model_by_id(self, lm_service):
         service, repo, _, _ = lm_service
 
@@ -195,4 +215,23 @@ class TestLanguageModelService:
                 schema="test",
             )
 
+        repo.update_language_model.assert_not_called()
+
+    def test_update_language_model_rejects_typesafe_integration(self, lm_service):
+        service, repo, _, integration_service = lm_service
+        integration = MagicMock(spec=Integration)
+        integration.id = "int-ts"
+        integration.integration_type = "typesafe_api_v1"
+        integration_service.get_integration_by_id.return_value = integration
+
+        with pytest.raises(InvalidFieldError) as exc_info:
+            service.update_language_model(
+                language_model_id="lm-1",
+                language_model_tag="gpt-4-turbo",
+                integration_id="int-ts",
+                schema="test",
+            )
+
+        assert exc_info.value.status_code == 400
+        assert "jev_integration_id" in exc_info.value.detail
         repo.update_language_model.assert_not_called()

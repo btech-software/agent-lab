@@ -1,8 +1,8 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
-from agent_lab.domain.models import Attachment
+from agent_lab.domain.models import Attachment, Message
 from agent_lab.domain.repositories.attachments import (
     AttachmentNotFoundError,
     AttachmentRepository,
@@ -101,6 +101,23 @@ class TestAttachmentRepository:
 
         session.delete.assert_called_once_with(attachment)
         session.commit.assert_called_once()
+
+    def test_delete_by_id_detaches_messages(self, mock_db):
+        db, session = mock_db
+        repo = AttachmentRepository(db=db)
+        attachment = MagicMock(spec=Attachment)
+        query = session.query.return_value.filter.return_value
+        query.first.return_value = attachment
+        calls = MagicMock()
+        calls.attach_mock(query.update, "update")
+        calls.attach_mock(session.delete, "delete")
+
+        repo.delete_by_id(attachment_id="att-1", schema="test_schema")
+
+        assert calls.mock_calls == [
+            call.update({Message.attachment_id: None}, synchronize_session=False),
+            call.delete(attachment),
+        ]
 
     def test_delete_by_id_not_found(self, mock_db):
         db, session = mock_db

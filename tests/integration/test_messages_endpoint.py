@@ -275,6 +275,23 @@ class TestMessagesEndpoints:
         assert delete_message_response.status_code == 204
 
     @pytest.mark.asyncio
+    async def test_get_by_id_with_human_message_id_is_404_with_that_id(self, client):
+        # given
+        create_message_response = self._create_message(client)
+        human_id = create_message_response.json()["replies_to"]
+
+        # when
+        response = client.get(
+            f"/messages/{human_id}",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
+
+        # then
+        assert response.status_code == 404
+        assert human_id in response.json()["detail"]
+        assert "None" not in response.json()["detail"]
+
+    @pytest.mark.asyncio
     async def test_delete_message_not_found(self, client):
         # given
         message_id = "unknown"

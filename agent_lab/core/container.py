@@ -79,6 +79,7 @@ class Container(containers.DeclarativeContainer):
         realm=config.auth.realm,
         client_id=config.auth.client_id,
         client_secret=config.auth.client_secret,
+        redis_url=config.broker.url,
     )
 
     integration_repository = providers.Factory(
@@ -90,6 +91,7 @@ class Container(containers.DeclarativeContainer):
     integration_service = providers.Factory(
         IntegrationService,
         integration_repository=integration_repository,
+        allow_private_endpoints=config.security.allow_private_integration_endpoints,
     )
 
     task_notification_service = providers.Factory(
@@ -126,6 +128,7 @@ class Container(containers.DeclarativeContainer):
         language_model_setting_service=language_model_setting_service,
         integration_service=integration_service,
         vault_client=vault_client,
+        allow_private_endpoints=config.security.allow_private_integration_endpoints,
     )
 
     agent_setting_repository = providers.Factory(AgentSettingRepository, db=db)

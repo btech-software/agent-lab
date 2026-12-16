@@ -10,3 +10,5 @@ db:
 vault:
   url: "http://localhost:8200"
   token: "dev-only-token"
+security:
+  allow_private_integration_endpoints: true

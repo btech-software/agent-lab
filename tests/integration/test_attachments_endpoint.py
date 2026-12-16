@@ -1,6 +1,7 @@
 import os
 import tempfile
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -80,6 +81,70 @@ class TestAttachmentsEndpoint:
         return client.get(
             url=f"/attachments/download/{attachment_id}",
             headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
+
+    def _delete_attachment(self, client, attachment_id):
+        return client.delete(
+            url=f"/attachments/delete/{attachment_id}",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
+
+    @pytest.mark.asyncio
+    async def test_delete_attachment(self, client):
+        upload_response = self._upload_file(client, "attachment.zip", "application/zip")
+        attachment_id = upload_response.json()["id"]
+
+        assert self._delete_attachment(client, attachment_id).status_code == 204
+        assert self._download_file(client, attachment_id).status_code == 404
+        assert self._delete_attachment(client, attachment_id).status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_delete_attachment_referenced_by_message(self, client):
+        headers = {"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"}
+        attachment_id = self._upload_file(
+            client, "attachment.zip", "application/zip"
+        ).json()["id"]
+        integration_id = client.post(
+            url="/integrations/create",
+            headers=headers,
+            json={
+                "api_endpoint": "https://example.com",
+                "api_key": "an_invalid_key",
+                "integration_type": "openai_api_v1",
+            },
+        ).json()["id"]
+        llm_id = client.post(
+            url="/llms/create",
+            headers=headers,
+            json={
+                "integration_id": integration_id,
+                "language_model_tag": "an_invalid_tag",
+            },
+        ).json()["id"]
+        agent_id = client.post(
+            url="/agents/create",
+            headers=headers,
+            json={
+                "language_model_id": llm_id,
+                "agent_type": "test_echo",
+                "agent_name": f"agent-{uuid4()}",
+            },
+        ).json()["id"]
+        message_response = client.post(
+            "/messages/post",
+            headers=headers,
+            json={
+                "message_role": "human",
+                "message_content": "a_message",
+                "agent_id": agent_id,
+                "attachment_id": attachment_id,
+            },
+        )
+        assistant_id = message_response.json()["id"]
+
+        assert self._delete_attachment(client, attachment_id).status_code == 204
+        assert (
+            client.get(f"/messages/{assistant_id}", headers=headers).status_code == 200
         )
 
     @pytest.mark.asyncio
@@ -219,7 +284,7 @@ class TestAttachmentsEndpoint:
         large_size = 1 * 1024 * 1024  # 11 MB
         temp_file = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
         try:
-            temp_file.write(b"a" * large_size)
+            temp_file.write(b"%PDF-" + b"a" * (large_size - 5))
             temp_file.close()
             with open(temp_file.name, "rb") as file:
                 response = client.post(
@@ -257,3 +322,96 @@ class TestAttachmentsEndpoint:
 
         # then
         assert download_response.status_code == 404
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("size", [65536, 131072])
+    async def test_upload_single_line_text_does_not_break_api(self, client, size):
+        response = client.post(
+            url="/attachments/upload",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            files={"file": ("big.txt", b"A" * size, "text/plain")},
+        )
+
+        assert response.status_code in (201, 422)
+        if response.status_code == 201:
+            assert response.json()["parsed_content"].startswith("AAAA")
+        assert client.get("/status/liveness").status_code == 200
+
+
+class TestTenantIsolation:
+    def test_second_user_cannot_see_first_users_attachment(
+        self, client, second_user_token
+    ):
+        first = {"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"}
+        second = {"Authorization": f"Bearer {second_user_token}"}
+
+        # user A uploads
+        upload = client.post(
+            url="/attachments/upload",
+            headers=first,
+            files={"file": ("a.txt", b"secret", "text/plain")},
+        )
+        assert upload.status_code == 201
+        attachment_id = upload.json()["id"]
+
+        # user B does not see it
+        listing = client.get(url="/attachments/list", headers=second)
+        assert listing.status_code == 200
+        assert attachment_id not in [a["id"] for a in listing.json()]
+
+        # user B cannot download it
+        download = client.get(
+            url=f"/attachments/download/{attachment_id}", headers=second
+        )
+        assert download.status_code == 404
+
+        # user B cannot delete it, and it still exists for user A
+        delete = client.delete(
+            url=f"/attachments/delete/{attachment_id}", headers=second
+        )
+        assert delete.status_code == 404
+        still_there = client.get(
+            url=f"/attachments/download/{attachment_id}", headers=first
+        )
+        assert still_there.status_code == 200
+
+        # user B cannot attach it to a message
+        integration = client.post(
+            url="/integrations/create",
+            headers=second,
+            json={
+                "api_endpoint": "https://example.com",
+                "api_key": "an_invalid_key",
+                "integration_type": "openai_api_v1",
+            },
+        )
+        llm = client.post(
+            url="/llms/create",
+            headers=second,
+            json={
+                "integration_id": integration.json()["id"],
+                "language_model_tag": "an_invalid_tag",
+            },
+        )
+        agent = client.post(
+            url="/agents/create",
+            headers=second,
+            json={
+                "language_model_id": llm.json()["id"],
+                "agent_type": "test_echo",
+                "agent_name": f"agent-{uuid4()}",
+            },
+        )
+        assert agent.status_code == 201
+        message = client.post(
+            url="/messages/post",
+            headers=second,
+            json={
+                "message_role": "human",
+                "message_content": "a_message",
+                "agent_id": agent.json()["id"],
+                "attachment_id": attachment_id,
+            },
+        )
+        assert message.status_code == 400
+        assert "attachment_id" in message.json()["detail"]

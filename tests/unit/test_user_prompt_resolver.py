@@ -1,7 +1,10 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agent_lab.interface.mcp.user_prompt_resolver import UserPromptResolver
+from agent_lab.interface.mcp.schema import McpIdentityError
 
 
 def _agent(agent_id="a1", agent_type="coordinator_planner_supervisor"):
@@ -120,3 +123,17 @@ class TestUserPromptResolver:
         )
         args, kwargs = setting_service.get_agent_settings.call_args
         assert (args and args[0] == "first") or kwargs.get("agent_id") == "first"
+
+
+@patch(
+    "agent_lab.interface.mcp.user_prompt_resolver._get_mcp_schema",
+    side_effect=McpIdentityError("MCP access token carries no user identity"),
+)
+def test_resolve_with_identityless_token_raises(_mock_schema):
+    resolver, _, _ = _make_resolver()
+    with pytest.raises(McpIdentityError):
+        resolver.resolve(
+            agent_type="coordinator_planner_supervisor",
+            setting_key="coordinator_system_prompt",
+            default_template="DEFAULT",
+        )

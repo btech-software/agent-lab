@@ -33,6 +33,7 @@ class Database:
         )
         # Store the default schema (public) for reference
         self.default_schema = "public"
+        self._initialized_schemas: set[str] = set()
 
     def sanitize_schema_name(self, schema_name: str) -> str:
         """Sanitize schema name by replacing invalid characters (e.g., hyphens)."""
@@ -48,7 +49,9 @@ class Database:
     @contextmanager
     def session(self, schema_name: str = "public"):
         sanitized_schema = self.sanitize_schema_name(schema_name)
-        self.create_database(schema_name=sanitized_schema)
+        if sanitized_schema not in self._initialized_schemas:
+            self.create_database(schema_name=sanitized_schema)
+            self._initialized_schemas.add(sanitized_schema)
         session: Session = self.session_factory()
         try:
             # Set the search_path on the session's connection immediately.

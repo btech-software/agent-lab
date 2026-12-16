@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from typing import TYPE_CHECKING, Annotated, Optional
 
 from fastmcp import FastMCP
@@ -20,6 +21,8 @@ from agent_lab.interface.mcp.tool_registration import discoverable_mcp_tool
 
 if TYPE_CHECKING:
     from agent_lab.core.container import Container
+
+logger = logging.getLogger(__name__)
 
 
 # The leading ``container`` parameter is injected by DecoratedToolRegistrar and
@@ -130,7 +133,14 @@ async def post_message(
     )
 
     # the agent run is synchronous: keep it off the event loop
-    processed_message = await run_agent(matching_agent, message_request, schema)
+    try:
+        processed_message = await run_agent(matching_agent, message_request, schema)
+    except Exception:
+        try:
+            message_service.delete_message_by_id(human_message.id, schema)
+        except Exception:
+            logger.exception("failed to roll back human message %s", human_message.id)
+        raise
 
     assistant_message = message_service.create_message(
         message_role="assistant",

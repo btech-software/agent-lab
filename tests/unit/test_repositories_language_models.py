@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from agent_lab.domain.models import LanguageModel, LanguageModelSetting
+from agent_lab.domain.models import Agent, LanguageModel, LanguageModelSetting
 from agent_lab.domain.repositories.language_models import (
     LanguageModelNotFoundError,
     LanguageModelRepository,
@@ -105,6 +105,20 @@ class TestLanguageModelRepository:
         repo.delete_by_id(language_model_id="lm-1", schema="test_schema")
 
         assert lm.is_active is False
+        session.commit.assert_called_once()
+
+    def test_delete_by_id_detaches_agents(self, mock_db):
+        db, session = mock_db
+        repo = LanguageModelRepository(db=db)
+        session.query.return_value.filter.return_value.first.return_value = MagicMock(
+            spec=LanguageModel
+        )
+
+        repo.delete_by_id(language_model_id="lm-1", schema="test_schema")
+
+        session.query.return_value.filter.return_value.update.assert_called_once_with(
+            {Agent.language_model_id: None}, synchronize_session=False
+        )
         session.commit.assert_called_once()
 
     def test_delete_by_id_not_found(self, mock_db):

@@ -11,6 +11,7 @@ from agent_lab.interface.mcp.schema import (
     AgentItem,
     MessageItem,
     PostMessageResult,
+    McpIdentityError,
     _get_mcp_schema,
 )
 from agent_lab.interface.mcp.server import _build_auth, build_mcp_server
@@ -153,8 +154,14 @@ class TestGetMcpSchema:
     @patch("agent_lab.interface.mcp.schema.get_access_token")
     def test_get_mcp_schema_token_no_sub(self, mock_token):
         mock_token.return_value = MagicMock(claims={})
-        result = _get_mcp_schema()
-        assert result == "public"
+        with pytest.raises(McpIdentityError):
+            _get_mcp_schema()
+
+    @patch("agent_lab.interface.mcp.schema.get_access_token")
+    def test_get_mcp_schema_token_empty_sub_raises(self, mock_token):
+        mock_token.return_value = MagicMock(claims={"sub": ""})
+        with pytest.raises(McpIdentityError):
+            _get_mcp_schema()
 
 
 class TestMcpRegistrar:
@@ -304,6 +311,56 @@ class TestDefaultTools:
 
         assert threads
         assert threads[0] is not threading.current_thread()
+
+    @pytest.mark.asyncio
+    async def test_post_message_agent_failure_deletes_human_message(self, _schema):
+        from unittest.mock import AsyncMock, patch
+
+        from agent_lab.domain.exceptions.base import LanguageModelProviderError
+
+        container = MagicMock()
+        container.agent_service.return_value.get_agent_by_id.return_value = MagicMock(
+            agent_type="test_echo"
+        )
+        message_service = container.message_service.return_value
+        human = MagicMock(id="m1")
+        message_service.create_message.return_value = human
+        error = LanguageModelProviderError("down")
+
+        with patch(
+            "agent_lab.interface.mcp.default_tool_registrar.run_agent",
+            new=AsyncMock(side_effect=error),
+        ):
+            with pytest.raises(LanguageModelProviderError) as exc_info:
+                await post_message(container, "a1", "hi")
+
+        assert exc_info.value is error
+        message_service.delete_message_by_id.assert_called_once_with(human.id, "test")
+        assert message_service.create_message.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_post_message_rollback_failure_keeps_provider_error(self, _schema):
+        from unittest.mock import AsyncMock, patch
+
+        from agent_lab.domain.exceptions.base import LanguageModelProviderError
+
+        container = MagicMock()
+        container.agent_service.return_value.get_agent_by_id.return_value = MagicMock(
+            agent_type="test_echo"
+        )
+        message_service = container.message_service.return_value
+        message_service.create_message.return_value = MagicMock(id="m1")
+        message_service.delete_message_by_id.side_effect = RuntimeError("db")
+        error = LanguageModelProviderError("down")
+
+        with patch(
+            "agent_lab.interface.mcp.default_tool_registrar.run_agent",
+            new=AsyncMock(side_effect=error),
+        ):
+            with pytest.raises(LanguageModelProviderError) as exc_info:
+                await post_message(container, "a1", "hi")
+
+        assert exc_info.value is error
 
 
 class TestReadPromptMcp:

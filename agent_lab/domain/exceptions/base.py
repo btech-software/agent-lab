@@ -64,3 +64,13 @@ class AudioOptimizationError(HTTPException):
 class AuthenticationError(HTTPException):
     def __init__(self, reason):
         super().__init__(status_code=401, detail=f"Authentication failed: {reason}")
+
+
+class IdentityProviderError(HTTPException):
+    def __init__(self):
+        super().__init__(status_code=502, detail="Identity provider request failed")
+
+
+class UnsupportedFileTypeError(HTTPException):
+    def __init__(self, reason: str):
+        super().__init__(status_code=415, detail=f"Unsupported file: {reason}")
