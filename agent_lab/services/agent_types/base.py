@@ -61,6 +61,7 @@ from agent_lab.services.agent_settings import AgentSettingService
 from agent_lab.services.agents import AgentService
 from agent_lab.services.agent_types.schema import BinaryDecision
 from agent_lab.services.attachments import AttachmentService
+from agent_lab.services.endpoint_guard import validate_integration_endpoint
 from agent_lab.services.integrations import IntegrationService
 from agent_lab.services.language_model_settings import LanguageModelSettingService
 from agent_lab.services.language_models import LanguageModelService
@@ -329,6 +330,11 @@ class AgentBase(ABC):
         self.integration_service = agent_utils.integration_service
         self.task_notification_service = agent_utils.task_notification_service
         self.vault_client = agent_utils.vault_client
+        self.allow_private_integration_endpoints = bool(
+            (agent_utils.config.get("security") or {}).get(
+                "allow_private_integration_endpoints", False
+            )
+        )
         self.logger = logging.getLogger(__name__)
 
     @abstractmethod
@@ -363,18 +369,31 @@ class AgentBase(ABC):
         )
         return language_model, integration
 
-    def get_integration_credentials(self, integration: Integration) -> (str, str):
+    def get_integration_credentials(
+        self, integration: Integration, validate_endpoint: bool = True
+    ) -> (str, str):
         secrets = self.vault_client.secrets.kv.read_secret_version(
             path=f"integration_{integration.id}", raise_on_deleted_version=False
         )
         api_endpoint = secrets["data"]["data"]["api_endpoint"]
         api_key = secrets["data"]["data"]["api_key"]
+        if validate_endpoint:
+            validate_integration_endpoint(
+                api_endpoint, self.allow_private_integration_endpoints
+            )
         return api_endpoint, api_key
 
     def get_embeddings_model(self, agent_id, schema: str) -> Embeddings:
         agent = self.agent_service.get_agent_by_id(agent_id, schema)
         language_model, integration = self.get_language_model_integration(agent, schema)
-        api_endpoint, api_key = self.get_integration_credentials(integration)
+        override = os.getenv("EMBEDDINGS_ENDPOINT")
+        if override:
+            _, api_key = self.get_integration_credentials(
+                integration, validate_endpoint=False
+            )
+            api_endpoint = override
+        else:
+            api_endpoint, api_key = self.get_integration_credentials(integration)
 
         lm_settings = self.language_model_setting_service.get_language_model_settings(
             language_model.id, schema
@@ -383,9 +402,6 @@ class AgentBase(ABC):
         lm_settings_dict = {
             setting.setting_key: setting.setting_value for setting in lm_settings
         }
-
-        if os.getenv("EMBEDDINGS_ENDPOINT"):
-            api_endpoint = os.getenv("EMBEDDINGS_ENDPOINT")
 
         return OpenAIEmbeddings(
             model=lm_settings_dict["embeddings"],

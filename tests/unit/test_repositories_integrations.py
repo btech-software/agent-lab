@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from agent_lab.domain.models import Integration
+from agent_lab.domain.models import Agent, Integration, LanguageModel
 from agent_lab.domain.repositories.integrations import (
     IntegrationNotFoundError,
     IntegrationRepository,
@@ -88,6 +88,28 @@ class TestIntegrationRepository:
         mock_vault.secrets.kv.v2.delete_metadata_and_all_versions.assert_called_once_with(
             path="integration_int-1"
         )
+
+    def test_delete_by_id_cascades_to_language_models(self, mock_db, mock_vault):
+        db, session = mock_db
+        repo = IntegrationRepository(db=db, vault_client=mock_vault)
+        integration = MagicMock(spec=Integration)
+        lm1 = MagicMock(spec=LanguageModel)
+        lm1.id = "lm1"
+        lm2 = MagicMock(spec=LanguageModel)
+        lm2.id = "lm2"
+        query = session.query.return_value.filter.return_value
+        query.first.return_value = integration
+        query.all.return_value = [lm1, lm2]
+
+        repo.delete_by_id(integration_id="int-1", schema="test_schema")
+
+        assert integration.is_active is False
+        assert lm1.is_active is False
+        assert lm2.is_active is False
+        query.update.assert_called_once_with(
+            {Agent.language_model_id: None}, synchronize_session=False
+        )
+        session.commit.assert_called_once()
 
     def test_delete_by_id_not_found(self, mock_db, mock_vault):
         db, session = mock_db

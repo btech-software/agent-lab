@@ -4,7 +4,7 @@ from uuid import uuid4
 from typing_extensions import Iterator, Optional
 
 from agent_lab.domain.exceptions.base import NotFoundError
-from agent_lab.domain.models import Agent, AgentSetting
+from agent_lab.domain.models import Agent, AgentSetting, Message
 from agent_lab.infrastructure.database.sql import Database
 
 
@@ -85,6 +85,9 @@ class AgentRepository:
                 raise AgentNotFoundError(agent_id)
 
             entity.is_active = False
+            session.query(Message).filter(
+                Message.agent_id == agent_id, Message.is_active
+            ).update({Message.is_active: False}, synchronize_session=False)
             session.commit()
 
 

@@ -1,3 +1,5 @@
+import logging
+
 from dependency_injector.wiring import inject, Provide
 from fastapi import APIRouter, Depends, Body, Response, status
 from fastapi.security import HTTPBearer
@@ -7,6 +9,7 @@ from typing_extensions import Annotated, List
 from agent_lab.core.container import Container
 from agent_lab.domain.exceptions.base import NotFoundError
 from agent_lab.domain.models import Message as DomainMessage
+from agent_lab.domain.repositories.messages import MessageNotFoundError
 from agent_lab.infrastructure.auth.schema import User
 from agent_lab.infrastructure.auth.user import get_schema
 from agent_lab.interface.api.attachments.schema import Attachment
@@ -22,6 +25,7 @@ from agent_lab.services.agents import AgentService
 from agent_lab.services.attachments import AttachmentService
 from agent_lab.services.messages import MessageService
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 bearer_scheme = HTTPBearer()
 
@@ -220,7 +224,14 @@ async def post_message(
     )
 
     # Process human message (synchronous agent run, kept off the event loop)
-    processed_message = await run_agent(matching_agent, message_data, schema)
+    try:
+        processed_message = await run_agent(matching_agent, message_data, schema)
+    except Exception:
+        try:
+            message_service.delete_message_by_id(human_message.id, schema)
+        except Exception:
+            logger.exception("failed to roll back human message %s", human_message.id)
+        raise
 
     # Store assistant message
     assistant_message = message_service.create_message(
@@ -306,6 +317,8 @@ async def get_by_id(
 ):
     schema = get_schema(user.id if user is not None else None)
     assistant_message = message_service.get_message_by_id(message_id, schema)
+    if assistant_message.replies_to is None:
+        raise MessageNotFoundError(message_id)
     human_message = message_service.get_message_by_id(
         assistant_message.replies_to, schema
     )

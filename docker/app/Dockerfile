@@ -23,4 +23,4 @@ USER agent-lab
 COPY agent_lab /agent-lab/agent_lab/
 COPY config-docker.yml /agent-lab/
 
-CMD ["/bin/bash", "-c", "/agent-lab/.venv/bin/python -m uvicorn agent_lab.main:app --host ${HOST} --port ${PORT} --workers ${WORKERS}"]
+CMD ["/bin/bash", "-c", "/agent-lab/.venv/bin/python -m uvicorn agent_lab.main:app --host ${HOST} --port ${PORT} --workers ${WORKERS} --proxy-headers --forwarded-allow-ips \"${FORWARDED_ALLOW_IPS:-127.0.0.1}\""]

@@ -3,10 +3,17 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from agent_lab.app_factory import bind_agent_registry
 from agent_lab.core.config import default_config_source, load_config
 from agent_lab.core.container import Container
+from agent_lab.domain.models import Agent, Integration, LanguageModel, Message
+from agent_lab.infrastructure.database.repair import (
+    list_tenant_schemas,
+    repair_dangling_references,
+)
+from agent_lab.infrastructure.database.sql import Database
 from agent_lab.main import app
 from agent_lab.services.tasks import TaskProgress
 
@@ -146,6 +153,35 @@ class TestAgentsEndpoints:
         )
 
         # then
+        assert response.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_delete_agent_removes_its_messages(self, client):
+        # given
+        agent_id = self._create_agent(client).json()["id"]
+        post_response = client.post(
+            "/messages/post",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            json={
+                "message_role": "human",
+                "message_content": "a_message",
+                "agent_id": agent_id,
+                "attachment_id": None,
+            },
+        )
+        assistant_id = post_response.json()["id"]
+
+        # when
+        client.delete(
+            f"/agents/delete/{agent_id}",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
+
+        # then
+        response = client.get(
+            f"/messages/{assistant_id}",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
         assert response.status_code == 404
 
     @pytest.mark.asyncio
@@ -437,3 +473,152 @@ class TestAgentsEndpoints:
             ):
                 pass
         assert disconnect.value.code == 1008
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "null",
+        "undefined",
+        "none",
+        "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.",
+        "garbage.jwt.value",
+        "abc",
+    ],
+)
+def test_invalid_tokens_get_identical_generic_401(client, token):
+    response = client.get(
+        url="/agents/list", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Unauthorized"}
+
+
+class TestRepairDanglingReferences:
+    SCHEMA = "repair_test"
+
+    @pytest.fixture
+    def db(self):
+        db = Database("postgresql://postgres:postgres@localhost:15432/agent_lab")
+        with db.engine.begin() as conn:
+            conn.execute(text(f"DROP SCHEMA IF EXISTS {self.SCHEMA} CASCADE"))
+        with db.session(self.SCHEMA) as session:
+            session.add_all(
+                [
+                    Integration(id="i_dead", is_active=False, integration_type="x"),
+                    Integration(id="i_ok", is_active=True, integration_type="x"),
+                    LanguageModel(
+                        id="lm_orphan",
+                        is_active=True,
+                        language_model_tag="t",
+                        integration_id="i_dead",
+                    ),
+                    LanguageModel(
+                        id="lm_ok",
+                        is_active=True,
+                        language_model_tag="t",
+                        integration_id="i_ok",
+                    ),
+                    Agent(id="a_dead", is_active=False, agent_name="a", agent_type="t"),
+                    Agent(
+                        id="a_orphan_lm",
+                        is_active=True,
+                        agent_name="a",
+                        agent_type="t",
+                        language_model_id="lm_orphan",
+                    ),
+                    Agent(
+                        id="a_ok",
+                        is_active=True,
+                        agent_name="a",
+                        agent_type="t",
+                        language_model_id="lm_ok",
+                    ),
+                ]
+            )
+            session.flush()
+            session.add_all(
+                [
+                    self._message("m_dead_agent", True, "a_dead"),
+                    self._message("m_human_gone", False, "a_ok"),
+                    self._message("m_reply_orphan", True, "a_ok", "m_human_gone"),
+                    self._message("m_ok_human", True, "a_ok"),
+                    self._message("m_ok_reply", True, "a_ok", "m_ok_human"),
+                ]
+            )
+            session.commit()
+        yield db
+        with db.engine.begin() as conn:
+            conn.execute(text(f"DROP SCHEMA IF EXISTS {self.SCHEMA} CASCADE"))
+        db._initialized_schemas.discard(self.SCHEMA)
+        db.engine.dispose()
+
+    @staticmethod
+    def _message(id, is_active, agent_id, replies_to=None):
+        return Message(
+            id=id,
+            is_active=is_active,
+            agent_id=agent_id,
+            message_role="human",
+            message_content="c",
+            replies_to=replies_to,
+        )
+
+    def _state(self, db):
+        with db.session(self.SCHEMA) as session:
+            return {
+                "lm": {r.id: r.is_active for r in session.query(LanguageModel)},
+                "agent_lm": {r.id: r.language_model_id for r in session.query(Agent)},
+                "msg": {r.id: r.is_active for r in session.query(Message)},
+            }
+
+    def test_repair_counts_and_states(self, db):
+        counts = repair_dangling_references(db, self.SCHEMA)
+
+        assert counts == {
+            "language_models_deactivated": 1,
+            "agents_detached": 1,
+            "messages_deactivated_by_agent": 1,
+            "messages_deactivated_by_reply": 1,
+        }
+        state = self._state(db)
+        assert state["lm"] == {"lm_orphan": False, "lm_ok": True}
+        assert state["agent_lm"] == {
+            "a_dead": None,
+            "a_orphan_lm": None,
+            "a_ok": "lm_ok",
+        }
+        assert state["msg"] == {
+            "m_dead_agent": False,
+            "m_human_gone": False,
+            "m_reply_orphan": False,
+            "m_ok_human": True,
+            "m_ok_reply": True,
+        }
+
+    def test_repair_dry_run_changes_nothing(self, db):
+        before = self._state(db)
+
+        counts = repair_dangling_references(db, self.SCHEMA, dry_run=True)
+
+        assert counts == {
+            "language_models_deactivated": 1,
+            "agents_detached": 1,
+            "messages_deactivated_by_agent": 1,
+            "messages_deactivated_by_reply": 1,
+        }
+        assert self._state(db) == before
+
+    def test_repair_is_idempotent(self, db):
+        repair_dangling_references(db, self.SCHEMA)
+
+        assert repair_dangling_references(db, self.SCHEMA) == {
+            "language_models_deactivated": 0,
+            "agents_detached": 0,
+            "messages_deactivated_by_agent": 0,
+            "messages_deactivated_by_reply": 0,
+        }
+
+    def test_list_tenant_schemas_includes_seeded_schema(self, db):
+        assert self.SCHEMA in list_tenant_schemas(db)

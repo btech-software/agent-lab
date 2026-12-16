@@ -1,12 +1,25 @@
 import os
 import subprocess
+import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from agent_lab.domain.exceptions.base import AudioOptimizationError, FileProcessingError
+from agent_lab.domain.exceptions.base import (
+    AudioOptimizationError,
+    FileProcessingError,
+    InvalidFieldError,
+    UnsupportedFileTypeError,
+)
 from agent_lab.domain.models import Attachment
-from agent_lab.services.attachments import AttachmentService
+from agent_lab.services.attachments import (
+    AttachmentService,
+    content_matches_extension,
+    sanitize_file_name,
+    validate_upload,
+)
+from agent_lab.services import document_parser
+from agent_lab.services.document_parser import DocumentParseError, parse_document
 
 
 @pytest.fixture
@@ -24,6 +37,7 @@ def attachment_service():
         language_model_setting_service=lm_setting_service,
         integration_service=integration_service,
         vault_client=vault_client,
+        allow_private_endpoints=True,
     )
     return (
         service,
@@ -117,9 +131,11 @@ class TestAttachmentService:
         repo.delete_by_id.assert_called_once_with("att-1", "test")
 
 
-def _upload_file(content_type: str, filename: str) -> MagicMock:
+def _upload_file(
+    content_type: str, filename: str, content: bytes = b"%PDF-1.7 raw-bytes"
+) -> MagicMock:
     file = MagicMock()
-    file.read = AsyncMock(return_value=b"raw-bytes")
+    file.read = AsyncMock(return_value=content)
     file.content_type = content_type
     file.filename = filename
     return file
@@ -127,10 +143,10 @@ def _upload_file(content_type: str, filename: str) -> MagicMock:
 
 class TestCreateAttachmentWithFile:
     @pytest.mark.asyncio
-    @patch("agent_lab.services.attachments.MarkItDown")
-    async def test_non_audio_file_is_parsed(self, markitdown_cls, attachment_service):
+    @patch("agent_lab.services.attachments.parse_document")
+    async def test_non_audio_file_is_parsed(self, parse_mock, attachment_service):
         service, repo, *_ = attachment_service
-        markitdown_cls.return_value.convert.return_value.text_content = "parsed text"
+        parse_mock.return_value = "parsed text"
         attachment = MagicMock(spec=Attachment)
         repo.add.return_value = attachment
 
@@ -141,7 +157,7 @@ class TestCreateAttachmentWithFile:
         assert result == attachment
         repo.add.assert_called_once_with(
             file_name="doc.pdf",
-            raw_content=b"raw-bytes",
+            raw_content=b"%PDF-1.7 raw-bytes",
             parsed_content="parsed text",
             attachment_id=None,
             schema="test",
@@ -149,13 +165,13 @@ class TestCreateAttachmentWithFile:
 
     @pytest.mark.asyncio
     @patch("agent_lab.services.attachments.uuid4", return_value="test-uuid")
-    @patch("agent_lab.services.attachments.MarkItDown")
+    @patch("agent_lab.services.attachments.parse_document")
     async def test_non_audio_parse_failure_raises(
-        self, markitdown_cls, _uuid, attachment_service, tmp_path, monkeypatch
+        self, parse_mock, _uuid, attachment_service, tmp_path, monkeypatch
     ):
         monkeypatch.chdir(tmp_path)
         service, *_ = attachment_service
-        markitdown_cls.return_value.convert.side_effect = Exception("bad file")
+        parse_mock.side_effect = DocumentParseError("bad file")
 
         upload = _upload_file("application/pdf", "doc.pdf")
         with pytest.raises(FileProcessingError):
@@ -164,13 +180,13 @@ class TestCreateAttachmentWithFile:
         assert list(tmp_path.iterdir()) == []
 
     @pytest.mark.asyncio
-    @patch("agent_lab.services.attachments.MarkItDown")
+    @patch("agent_lab.services.attachments.parse_document")
     async def test_store_failure_leaves_no_temp_file(
-        self, markitdown_cls, attachment_service, tmp_path, monkeypatch
+        self, parse_mock, attachment_service, tmp_path, monkeypatch
     ):
         monkeypatch.chdir(tmp_path)
         service, repo, *_ = attachment_service
-        markitdown_cls.return_value.convert.return_value.text_content = "parsed"
+        parse_mock.return_value = "parsed"
         repo.add.side_effect = RuntimeError("db down")
 
         upload = _upload_file("application/pdf", "doc.pdf")
@@ -187,7 +203,8 @@ class TestCreateAttachmentWithFile:
         repo.add.return_value = attachment
 
         result = await service.create_attachment_with_file(
-            file=_upload_file("audio/wav", "memo.wav"), schema="test"
+            file=_upload_file("audio/wav", "memo.wav", b"RIFF\x00\x00\x00\x00WAVE"),
+            schema="test",
         )
 
         assert result == attachment
@@ -198,6 +215,216 @@ class TestCreateAttachmentWithFile:
             attachment_id=None,
             schema="test",
         )
+
+    @pytest.mark.asyncio
+    async def test_create_attachment_rejects_content_mismatch(self, attachment_service):
+        service, repo, *_ = attachment_service
+        upload = _upload_file("application/pdf", "report.pdf", b"MZ\x90\x00")
+
+        with pytest.raises(UnsupportedFileTypeError) as exc:
+            await service.create_attachment_with_file(file=upload, schema="test")
+
+        assert exc.value.status_code == 415
+        assert "does not match extension '.pdf'" in exc.value.detail
+        repo.add.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_create_attachment_audio_rename_uses_splitext(
+        self, attachment_service
+    ):
+        service, repo, *_ = attachment_service
+        wav = b"RIFF\x00\x00\x00\x00WAVE"
+        with patch.object(service, "optimize_audio", return_value=b"x"):
+            await service.create_attachment_with_file(
+                file=_upload_file("audio/wav", "mp3.wav", wav), schema="test"
+            )
+            assert repo.add.call_args.kwargs["file_name"] == "mp3.mp3"
+            await service.create_attachment_with_file(
+                file=_upload_file("audio/wav", "a.wav.wav", wav), schema="test"
+            )
+            assert repo.add.call_args.kwargs["file_name"] == "a.wav.mp3"
+
+    @pytest.mark.asyncio
+    @patch("agent_lab.services.attachments.parse_document")
+    async def test_create_attachment_parse_failure_is_422(
+        self, parse_mock, attachment_service
+    ):
+        service, repo, *_ = attachment_service
+        parse_mock.side_effect = DocumentParseError("parser exited with code -9")
+
+        with pytest.raises(FileProcessingError) as exc:
+            await service.create_attachment_with_file(
+                file=_upload_file("application/pdf", "a.pdf"), schema="test"
+            )
+
+        assert exc.value.status_code == 422
+        repo.add.assert_not_called()
+
+    @pytest.mark.asyncio
+    @patch("agent_lab.services.attachments.parse_document")
+    async def test_create_attachment_temp_file_keeps_extension(
+        self, parse_mock, attachment_service
+    ):
+        service, *_ = attachment_service
+        parse_mock.return_value = "x"
+
+        await service.create_attachment_with_file(
+            file=_upload_file("text/html", "doc.html", b"<p>hi</p>"), schema="test"
+        )
+
+        assert parse_mock.call_args.args[0].endswith(".html")
+
+
+def test_parse_document_returns_text(tmp_path):
+    path = tmp_path / "a.txt"
+    path.write_text("hello world")
+
+    assert "hello world" in parse_document(str(path))
+
+
+def test_parser_child_does_not_import_app(tmp_path):
+    path = tmp_path / "a.txt"
+    path.write_text("hello")
+
+    result = subprocess.run(
+        [sys.executable, "-X", "importtime", document_parser.__file__, str(path)],
+        capture_output=True,
+    )
+
+    assert result.returncode == 0
+    assert b"agent_lab" not in result.stderr
+
+
+def test_parser_output_is_capped(tmp_path, monkeypatch, capsysbinary):
+    path = tmp_path / "a.txt"
+    path.write_text("A" * 100)
+    monkeypatch.setattr(document_parser, "PARSED_OUTPUT_MAX_BYTES", 16)
+
+    document_parser.main(["x", str(path)])
+
+    assert len(capsysbinary.readouterr().out) <= 16
+
+
+def test_parse_document_killed_child_raises(tmp_path):
+    completed = subprocess.CompletedProcess([], -9, b"", b"boom")
+    with patch(
+        "agent_lab.services.document_parser.subprocess.run", return_value=completed
+    ):
+        with pytest.raises(DocumentParseError) as exc:
+            parse_document(str(tmp_path / "a.txt"))
+
+    assert "code -9" in str(exc.value)
+    assert "boom" not in str(exc.value)
+
+
+def test_parse_document_launches_by_file_path(tmp_path):
+    completed = subprocess.CompletedProcess([], 0, b"text", b"")
+    with patch(
+        "agent_lab.services.document_parser.subprocess.run", return_value=completed
+    ) as run:
+        parse_document(str(tmp_path / "a.txt"))
+
+    assert run.call_args.args[0] == [
+        sys.executable,
+        os.path.abspath(document_parser.__file__),
+        str(tmp_path / "a.txt"),
+    ]
+
+
+def test_parse_document_timeout_raises(tmp_path):
+    with patch(
+        "agent_lab.services.document_parser.subprocess.run",
+        side_effect=subprocess.TimeoutExpired("x", 60),
+    ):
+        with pytest.raises(DocumentParseError) as exc:
+            parse_document(str(tmp_path / "a.txt"))
+
+    assert "timed out after 60s" in str(exc.value)
+
+
+def test_optimize_audio_timeout_raises(attachment_service, tmp_path):
+    service, *_ = attachment_service
+    with patch(
+        "agent_lab.services.attachments.subprocess.run",
+        side_effect=subprocess.TimeoutExpired("ffmpeg", 120),
+    ):
+        with pytest.raises(AudioOptimizationError):
+            service.optimize_audio(str(tmp_path / "in.wav"))
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("../../etc/passwd.txt", "passwd.txt"),
+        ("/tmp/x.txt", "x.txt"),
+        ("..\\..\\win.ini.txt", "win.ini.txt"),
+        ("a\x00b.txt", "ab.txt"),
+        ("evil\r\nname.txt", "evilname.txt"),
+        ("..hidden.txt", "hidden.txt"),
+        ("", "attachment"),
+        (None, "attachment"),
+    ],
+)
+def test_sanitize_file_name(raw, expected):
+    assert sanitize_file_name(raw) == expected
+
+
+def test_sanitize_file_name_truncates_keeping_extension():
+    result = sanitize_file_name("x" * 300 + ".pdf")
+    assert len(result) == 255
+    assert result.endswith(".pdf")
+
+
+def test_validate_upload_rejects_extension():
+    for name in ("shell.php", "README"):
+        with pytest.raises(UnsupportedFileTypeError) as exc:
+            validate_upload(name, "text/plain")
+        assert exc.value.status_code == 415
+
+
+def test_validate_upload_rejects_audio_mismatch():
+    for name, ctype in (("song.mp3", "text/plain"), ("doc.pdf", "audio/mpeg")):
+        with pytest.raises(UnsupportedFileTypeError) as exc:
+            validate_upload(name, ctype)
+        assert exc.value.status_code == 415
+
+
+def test_validate_upload_accepts():
+    assert validate_upload("notes.TXT", "text/plain") == "notes.TXT"
+    assert validate_upload("a.mp3", "audio/mpeg") == "a.mp3"
+    assert validate_upload("x.zip", None) == "x.zip"
+
+
+@pytest.mark.parametrize(
+    "ext,head,expected",
+    [
+        (".pdf", b"%PDF-1.7\n", True),
+        (".pdf", b"PK\x03\x04", False),
+        (".docx", b"PK\x03\x04..", True),
+        (".xlsx", b"PK\x03\x04..", True),
+        (".pptx", b"PK\x03\x04..", True),
+        (".zip", b"PK\x03\x04..", True),
+        (".doc", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", True),
+        (".xls", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", True),
+        (".png", b"\x89PNG\r\n\x1a\n", True),
+        (".jpg", b"\xff\xd8\xff\xe1", True),
+        (".jpeg", b"\xff\xd8\xff\xe1", True),
+        (".mp3", b"ID3\x04", True),
+        (".mp3", b"\xff\xfb\x90", True),
+        (".mp3", b"hello", False),
+        (".wav", b"RIFF\x00\x00\x00\x00WAVE", True),
+        (".wav", b"RIFF\x00\x00\x00\x00AVI ", False),
+        (".ogg", b"OggS", True),
+        (".webm", b"\x1a\x45\xdf\xa3", True),
+        (".m4a", b"\x00\x00\x00\x20ftypM4A ", True),
+        (".txt", b"plain text", True),
+        (".csv", "caf\xe9;1".encode("latin-1"), True),
+        (".txt", b"MZ\x90\x00\x03\x00", False),
+        (".html", b"<html>", True),
+    ],
+)
+def test_content_matches_extension(ext, head, expected):
+    assert content_matches_extension(ext, head) is expected
 
 
 class TestCreateEmbeddings:
@@ -245,6 +472,41 @@ class TestCreateEmbeddings:
         repo.update_attachment.assert_called_once_with("att-1", "kb", "test")
 
 
+class TestCreateEmbeddingsGuard:
+    @pytest.mark.asyncio
+    async def test_create_embeddings_guarded_without_override(
+        self, attachment_service, monkeypatch
+    ):
+        (
+            service,
+            repo,
+            document_repo,
+            lm_service,
+            lm_setting_service,
+            integration_service,
+            vault_client,
+        ) = attachment_service
+        monkeypatch.delenv("EMBEDDINGS_ENDPOINT", raising=False)
+        service.allow_private_endpoints = False
+        lm_service.get_language_model_by_id.return_value = MagicMock(
+            id="lm-1", integration_id="int-1"
+        )
+        lm_setting_service.get_language_model_settings.return_value = [
+            MagicMock(setting_key="embeddings", setting_value="bge-m3")
+        ]
+        integration_service.get_integration_by_id.return_value = MagicMock(id="int-1")
+        vault_client.secrets.kv.read_secret_version.return_value = {
+            "data": {"data": {"api_endpoint": "https://10.0.0.5/v1", "api_key": "k"}}
+        }
+
+        with patch(
+            "agent_lab.services.endpoint_guard.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("10.0.0.5", 443))],
+        ):
+            with pytest.raises(InvalidFieldError):
+                await service.create_embeddings("att-1", "lm-1", "kb", "test")
+
+
 class TestOptimizeAudio:
     @patch("agent_lab.services.attachments.subprocess.run")
     def test_optimize_audio_success(self, subprocess_run, attachment_service, tmp_path):
@@ -277,7 +539,7 @@ class TestOptimizeAudio:
         audio_file = tmp_path / "memo.wav"
         audio_file.write_bytes(b"raw")
 
-        def ffmpeg_fails(args, check):
+        def ffmpeg_fails(args, check, timeout):
             open(args[-1], "wb").write(b"partial")
             raise subprocess.CalledProcessError(1, "ffmpeg")
 

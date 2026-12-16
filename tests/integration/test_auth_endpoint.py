@@ -82,6 +82,26 @@ class TestAuthEndpoints:
         assert "refresh_token" in response_json
 
     @pytest.mark.asyncio
+    async def test_renew_rejects_reused_refresh_token(self, client):
+        # given
+        response = client.post(
+            "/auth/login",
+            json={"username": "foo", "password": "bar"},
+        )
+        rt1 = response.json()["refresh_token"]
+        response = client.post("/auth/renew", json={"refresh_token": rt1})
+        assert response.status_code == 201
+        rt2 = response.json()["refresh_token"]
+
+        # when
+        reused = client.post("/auth/renew", json={"refresh_token": rt1})
+        fresh = client.post("/auth/renew", json={"refresh_token": rt2})
+
+        # then
+        assert reused.status_code == 401
+        assert fresh.status_code == 201
+
+    @pytest.mark.asyncio
     async def test_exchange_invalid_code(self, client):
         # when
         response = client.post(

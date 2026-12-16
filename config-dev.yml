@@ -13,3 +13,5 @@ vault:
   token: "dev-only-token"
 static:
   enabled: false
+security:
+  allow_private_integration_endpoints: true

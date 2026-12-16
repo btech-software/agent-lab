@@ -7,6 +7,8 @@ testcontainers boot.
 
 from unittest.mock import patch
 
+import pytest
+
 from agent_lab.core.config import (
     KubernetesVaultConfigSource,
     VaultConfigSource,
@@ -51,11 +53,11 @@ def test_kubernetes_source_logs_in_with_service_account_token(tmp_path):
     assert config["db"]["checkpoints"] == APP_SECRETS["db_checkpoints"]
 
 
-def _load_vault_config():
+def _load_vault_config(app_secrets=APP_SECRETS):
     source = VaultConfigSource(url="http://vault:8200", token="root")
     with patch("hvac.Client") as client_cls:
         client_cls.return_value.secrets.kv.read_secret_version.return_value = {
-            "data": {"data": APP_SECRETS}
+            "data": {"data": app_secrets}
         }
         return source.load()
 
@@ -75,6 +77,40 @@ def test_vault_source_enables_static_when_directory_exists(monkeypatch, tmp_path
 
     assert config["static"]["enabled"] is True
     assert config["static"]["directory"] == str(tmp_path)
+
+
+def test_vault_cors_origins_parsed():
+    config = _load_vault_config(
+        {
+            **APP_SECRETS,
+            "cors_allow_origins": " https://a.example.com, https://b.example.com ,",
+        }
+    )
+
+    assert config["cors"]["allow_origins"] == [
+        "https://a.example.com",
+        "https://b.example.com",
+    ]
+
+
+def test_vault_cors_origins_absent():
+    config = _load_vault_config()
+
+    assert config["cors"]["allow_origins"] == []
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(None, False), ("true", True), ("TRUE", True), ("false", False), ("yes", False)],
+)
+def test_vault_allow_private_integration_endpoints(value, expected):
+    secrets = dict(APP_SECRETS)
+    if value is not None:
+        secrets["allow_private_integration_endpoints"] = value
+
+    config = _load_vault_config(secrets)
+
+    assert config["security"]["allow_private_integration_endpoints"] is expected
 
 
 def test_default_config_source_prefers_kubernetes_role(monkeypatch):

@@ -6,6 +6,7 @@ import pytest
 from agent_lab.interface.api.attachments.endpoints import (
     download_attachment,
     get_list,
+    remove,
     upload_attachment,
 )
 from agent_lab.interface.api.attachments.schema import Attachment as AttachmentSchema
@@ -176,3 +177,17 @@ def test_attachment_schema_embeddings_collection_defaults_to_none():
         parsed_content="x",
     )
     assert attachment.embeddings_collection is None
+
+
+class TestRemove:
+    @pytest.mark.asyncio
+    async def test_remove_deletes_in_user_schema(self):
+        service = MagicMock()
+
+        await remove(
+            attachment_id="att-1",
+            attachment_service=service,
+            user=_make_user("abc-def-123"),
+        )
+
+        service.delete_attachment_by_id.assert_called_once_with("att-1", "abc_def_123")

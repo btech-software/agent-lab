@@ -12,6 +12,7 @@ from agent_lab.domain.exceptions.base import (
 )
 from agent_lab.domain.models import Agent, Message
 from agent_lab.domain.repositories.agents import AgentNotFoundError
+from agent_lab.domain.repositories.attachments import AttachmentNotFoundError
 from agent_lab.interface.api.messages.schema import MessageExpanded
 from agent_lab.services.agent_types.base import run_agent
 from agent_lab.services.messages import MessageService
@@ -54,6 +55,26 @@ class TestMessageService:
 
         assert result == message
         repo.get_by_id.assert_called_once_with("msg-1", "test")
+
+    def test_create_message_rejects_unknown_attachment(self, message_service):
+        service, repo, agent_service, attachment_service = message_service
+        agent_service.get_agent_by_id.return_value = MagicMock(spec=Agent)
+        attachment_service.get_attachment_by_id.side_effect = AttachmentNotFoundError(
+            "x"
+        )
+
+        with pytest.raises(InvalidFieldError) as exc_info:
+            service.create_message(
+                message_role="human",
+                message_content="hi",
+                agent_id="agent-1",
+                schema="test",
+                attachment_id="x",
+            )
+
+        assert exc_info.value.status_code == 400
+        assert "attachment_id" in exc_info.value.detail
+        repo.add.assert_not_called()
 
     def test_create_message(self, message_service):
         service, repo, agent_service, _ = message_service
@@ -192,6 +213,68 @@ class TestPostMessageEndpoint:
 
         assert threads
         assert threads[0] is not threading.current_thread()
+
+    @pytest.mark.asyncio
+    async def test_post_message_agent_failure_deletes_human_message(self):
+        from unittest.mock import AsyncMock, patch
+
+        from agent_lab.interface.api.messages.endpoints import post_message
+        from agent_lab.interface.api.messages.schema import MessageRequest
+
+        agent_service = MagicMock()
+        agent_registry = MagicMock()
+        message_service = MagicMock()
+        human = MagicMock(id="m1")
+        message_service.create_message.return_value = human
+        error = LanguageModelProviderError("down")
+
+        with patch(
+            "agent_lab.interface.api.messages.endpoints.run_agent",
+            new=AsyncMock(side_effect=error),
+        ):
+            with pytest.raises(LanguageModelProviderError) as exc_info:
+                await post_message(
+                    message_data=MessageRequest(
+                        agent_id="a1", message_role="human", message_content="hi"
+                    ),
+                    agent_service=agent_service,
+                    agent_registry=agent_registry,
+                    message_service=message_service,
+                    user=None,
+                )
+
+        assert exc_info.value is error
+        message_service.delete_message_by_id.assert_called_once_with(human.id, "public")
+        assert message_service.create_message.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_post_message_rollback_failure_keeps_provider_error(self):
+        from unittest.mock import AsyncMock, patch
+
+        from agent_lab.interface.api.messages.endpoints import post_message
+        from agent_lab.interface.api.messages.schema import MessageRequest
+
+        message_service = MagicMock()
+        message_service.create_message.return_value = MagicMock(id="m1")
+        message_service.delete_message_by_id.side_effect = RuntimeError("db")
+        error = LanguageModelProviderError("down")
+
+        with patch(
+            "agent_lab.interface.api.messages.endpoints.run_agent",
+            new=AsyncMock(side_effect=error),
+        ):
+            with pytest.raises(LanguageModelProviderError) as exc_info:
+                await post_message(
+                    message_data=MessageRequest(
+                        agent_id="a1", message_role="human", message_content="hi"
+                    ),
+                    agent_service=MagicMock(),
+                    agent_registry=MagicMock(),
+                    message_service=message_service,
+                    user=None,
+                )
+
+        assert exc_info.value is error
 
 
 class TestAgentRunLimiter:

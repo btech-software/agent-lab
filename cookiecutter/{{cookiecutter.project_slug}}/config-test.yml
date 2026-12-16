@@ -10,3 +10,7 @@ db:
 vault:
   url: "http://localhost:18200"
   token: "dev-only-token"
+rate_limit:
+  enabled: false
+security:
+  allow_private_integration_endpoints: true

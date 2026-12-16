@@ -130,6 +130,20 @@ class TestMessageRepository:
         assert message.is_active is False
         session.commit.assert_called_once()
 
+    def test_delete_by_id_soft_deletes_replies(self, mock_db):
+        db, session = mock_db
+        repo = MessageRepository(db=db)
+        session.query.return_value.filter.return_value.first.return_value = MagicMock(
+            spec=Message
+        )
+
+        repo.delete_by_id(message_id="msg-1", schema="test_schema")
+
+        session.query.return_value.filter.return_value.update.assert_called_once_with(
+            {Message.is_active: False}, synchronize_session=False
+        )
+        session.commit.assert_called_once()
+
     def test_delete_by_id_not_found(self, mock_db):
         db, session = mock_db
         repo = MessageRepository(db=db)

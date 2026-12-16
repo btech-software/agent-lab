@@ -233,7 +233,24 @@ def setup_keycloak():
         data=json.dumps(user_data),
     )
     response.raise_for_status()
-    return response.headers["Location"].rsplit("/", 1)[-1]
+    test_user_id = response.headers["Location"].rsplit("/", 1)[-1]
+
+    second_user_data = {
+        "username": "baz",
+        "enabled": True,
+        "email": "baz@bar.com",
+        "emailVerified": True,
+        "firstName": "Test",
+        "lastName": "User",
+        "credentials": [{"type": "password", "value": "qux", "temporary": False}],
+    }
+    response = requests.post(
+        "http://localhost:18080/admin/realms/test-realm/users",
+        headers=headers,
+        data=json.dumps(second_user_data),
+    )
+    response.raise_for_status()
+    return test_user_id
 
 
 @pytest.fixture(autouse=True)
@@ -251,6 +268,23 @@ def set_access_token():
     )
     response.raise_for_status()
     os.environ["ACCESS_TOKEN"] = response.json()["access_token"]
+
+
+@pytest.fixture
+def second_user_token() -> str:
+    user_credentials = {
+        "client_id": "test-client",
+        "client_secret": "test-secret",
+        "grant_type": "password",
+        "username": "baz",
+        "password": "qux",
+    }
+    response = requests.post(
+        "http://localhost:18080/realms/test-realm/protocol/openid-connect/token",
+        data=user_credentials,
+    )
+    response.raise_for_status()
+    return response.json()["access_token"]
 
 
 @pytest.fixture(scope="session", autouse=True)

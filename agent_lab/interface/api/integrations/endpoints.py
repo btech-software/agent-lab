@@ -133,6 +133,7 @@ async def get_by_id(
     - `integration_type`: One of the supported types listed above.
     - `api_endpoint`: The base URL of the API (e.g. "https://api.openai.com/v1").
     - `api_key`: The API key for authentication with the provider.
+    - `typesafe_api_v1` integrations are used only by the JEV decision engine (agent setting `jev_integration_id`) and cannot back a language model.
     """,
     response_description="The newly created integration",
     responses={

@@ -17,3 +17,7 @@ vault:
   token: "dev-only-token"
 static:
   enabled: false
+rate_limit:
+  enabled: false
+security:
+  allow_private_integration_endpoints: true

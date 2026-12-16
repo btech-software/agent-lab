@@ -15,6 +15,11 @@ from typing_extensions import List, Optional, Sequence
 from agent_lab.core.config import ConfigSource, default_config_source, load_config
 from agent_lab.core.container import Container
 from agent_lab.infrastructure.auth.user import map_user
+from agent_lab.infrastructure.http.middleware import (
+    MaxBodySizeMiddleware,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+)
 from agent_lab.infrastructure.metrics.logging_middleware import LoggingMiddleware
 from agent_lab.interface.mcp import bootstrap as mcp_bootstrap
 from agent_lab.interface.mcp.server import build_mcp_server
@@ -102,7 +107,8 @@ def create_app(
     application.mount("/mcp", mcp_app)
     setup_resource_metadata(container, application)
     setup_exception_handlers(application)
-    setup_middleware(application)
+    setup_mcp_authorize_state_check(container, application)
+    setup_middleware(container, application)
     setup_mcp_slash_rewrite(application)
     setup_mcp_authorize_resource_rewrite(container, application)
     setup_static(container, application)
@@ -212,9 +218,38 @@ def setup_auth(container, application, mounts: List[RouterMount]):
             user_mapper=map_user,
         )
 
+        from fastapi_keycloak_middleware.middleware import KeycloakMiddleware
+        from starlette.middleware import Middleware
+
+        from agent_lab.infrastructure.auth.middleware import (
+            GenericUnauthorizedKeycloakMiddleware,
+        )
+
+        for index, entry in enumerate(application.user_middleware):
+            if entry.cls is KeycloakMiddleware:
+                application.user_middleware[index] = Middleware(
+                    GenericUnauthorizedKeycloakMiddleware,
+                    *entry.args,
+                    **entry.kwargs,
+                )
+
     else:
         logger.warning("Authentication disabled")
 
+
+DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024
+UPLOAD_MAX_BODY_BYTES = 11 * 1024 * 1024
+
+# The MCP OAuth proxy is mounted at /mcp, so its authorize/token/register
+# routes are served (and advertised in the metadata) under /mcp/.
+AUTH_RATE_LIMIT_RULES: dict[str, str] = {
+    "/auth/login": "10/minute",
+    "/auth/exchange": "10/minute",
+    "/auth/renew": "30/minute",
+    "/mcp/authorize": "30/minute",
+    "/mcp/token": "30/minute",
+    "/mcp/register": "30/minute",
+}
 
 # Framework paths that must stay behind auth (or keep their own auth) even
 # though they are not RouterMounts: the MCP server, the OpenAPI docs, and the
@@ -330,17 +365,38 @@ def setup_tracing(container: Container, application: FastAPI):
     tracer.setup(application)
 
 
-def setup_middleware(application: FastAPI):
+def setup_middleware(container: Container, application: FastAPI):
+    config = container.config()
+    origins = (config.get("cors") or {}).get("allow_origins") or []
+    if "*" in origins:
+        raise ValueError(
+            "cors.allow_origins must list explicit origins; "
+            "'*' is not allowed with credentials"
+        )
     application.add_middleware(
         LoggingMiddleware,
     )
     application.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        MaxBodySizeMiddleware,
+        default_max_bytes=DEFAULT_MAX_BODY_BYTES,
+        path_limits={"/attachments/upload": UPLOAD_MAX_BODY_BYTES},
     )
+    rate_limit = config.get("rate_limit") or {}
+    if rate_limit.get("enabled", True):
+        application.add_middleware(
+            RateLimitMiddleware,
+            rules=AUTH_RATE_LIMIT_RULES,
+            storage_uri=rate_limit.get("storage_uri") or config["broker"]["url"],
+        )
+    if origins:
+        application.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+        )
+    application.add_middleware(SecurityHeadersMiddleware)
 
 
 def setup_mcp_slash_rewrite(application: FastAPI):
@@ -374,6 +430,33 @@ def setup_mcp_authorize_resource_rewrite(container: Container, application: Fast
                     for k, v in items
                 ]
                 request.scope["query_string"] = urlencode(rewritten).encode("ascii")
+        return await call_next(request)
+
+
+def setup_mcp_authorize_state_check(container: Container, application: FastAPI):
+    config = container.config()
+    if not config["auth"]["enabled"]:
+        return
+
+    @application.middleware("http")
+    async def mcp_authorize_state_check(request: Request, call_next):
+        if request.url.path == "/mcp/authorize" and request.method != "GET":
+            return JSONResponse(
+                status_code=405,
+                content={"detail": "Method not allowed"},
+                headers={"Allow": "GET"},
+            )
+        if (
+            request.url.path == "/mcp/authorize"
+            and request.query_params.get("state", "").strip() == ""
+        ):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "error": "invalid_request",
+                    "error_description": "state parameter is required",
+                },
+            )
         return await call_next(request)
 
 

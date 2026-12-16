@@ -70,6 +70,9 @@ class MessageRepository:
                 raise MessageNotFoundError(message_id)
 
             entity.is_active = False
+            session.query(Message).filter(
+                Message.replies_to == message_id, Message.is_active
+            ).update({Message.is_active: False}, synchronize_session=False)
             session.commit()
 
 

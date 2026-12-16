@@ -93,6 +93,34 @@ class TestLanguageModelsEndpoint:
         assert response.status_code == 201
 
     @pytest.mark.asyncio
+    async def test_create_llm_with_typesafe_integration_bad_request(self, client):
+        # given
+        integration_response = client.post(
+            url="/integrations/create",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            json={
+                "api_endpoint": "https://api.typesafe.ai",
+                "api_key": "an_invalid_key",
+                "integration_type": "typesafe_api_v1",
+            },
+        )
+        integration_id = integration_response.json()["id"]
+
+        # when
+        response = client.post(
+            url="/llms/create",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            json={
+                "integration_id": integration_id,
+                "language_model_tag": "any_tag",
+            },
+        )
+
+        # then
+        assert response.status_code == 400
+        assert "jev_integration_id" in response.json()["detail"]
+
+    @pytest.mark.asyncio
     async def test_create_and_get_by_id_success(self, client):
         # when
         create_response = self._create_language_model(client)
@@ -141,6 +169,40 @@ class TestLanguageModelsEndpoint:
 
         # then
         assert delete_response.status_code == 204
+
+    @pytest.mark.asyncio
+    async def test_delete_llm_detaches_agent(self, client):
+        # given
+        language_model_id = self._create_language_model(client).json()["id"]
+        agent_id = client.post(
+            url="/agents/create",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            json={
+                "language_model_id": language_model_id,
+                "agent_type": "test_echo",
+                "agent_name": "agent-detach",
+            },
+        ).json()["id"]
+
+        # when
+        delete_response = client.delete(
+            f"/llms/delete/{language_model_id}",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
+
+        # then
+        assert delete_response.status_code == 204
+        agent_response = client.get(
+            f"/agents/{agent_id}",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
+        assert agent_response.status_code == 200
+        assert agent_response.json()["language_model_id"] is None
+        list_response = client.get(
+            "/agents/list",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+        )
+        assert list_response.status_code == 200
 
     @pytest.mark.asyncio
     async def test_delete_not_found(self, client):

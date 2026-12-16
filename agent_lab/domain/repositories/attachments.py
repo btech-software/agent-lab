@@ -4,7 +4,7 @@ from uuid import uuid4
 from typing_extensions import Iterator
 
 from agent_lab.domain.exceptions.base import NotFoundError
-from agent_lab.domain.models import Attachment
+from agent_lab.domain.models import Attachment, Message
 from agent_lab.infrastructure.database.sql import Database
 
 
@@ -61,6 +61,9 @@ class AttachmentRepository:
             )
             if not entity:
                 raise AttachmentNotFoundError(attachment_id)
+            session.query(Message).filter(
+                Message.attachment_id == attachment_id
+            ).update({Message.attachment_id: None}, synchronize_session=False)
             session.delete(entity)
             session.commit()
 

@@ -6,7 +6,7 @@ import hvac
 from typing_extensions import Iterator
 
 from agent_lab.domain.exceptions.base import NotFoundError
-from agent_lab.domain.models import Integration
+from agent_lab.domain.models import Agent, Integration, LanguageModel
 from agent_lab.infrastructure.database.sql import Database
 
 logger = logging.getLogger(__name__)
@@ -76,6 +76,21 @@ class IntegrationRepository:
                 raise IntegrationNotFoundError(integration_id)
 
             entity.is_active = False
+            language_model_ids = []
+            for language_model in (
+                session.query(LanguageModel)
+                .filter(
+                    LanguageModel.integration_id == integration_id,
+                    LanguageModel.is_active,
+                )
+                .all()
+            ):
+                language_model.is_active = False
+                language_model_ids.append(language_model.id)
+            if language_model_ids:
+                session.query(Agent).filter(
+                    Agent.language_model_id.in_(language_model_ids)
+                ).update({Agent.language_model_id: None}, synchronize_session=False)
             session.commit()
         self._discard_secret(integration_id)
 

@@ -2,7 +2,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from agent_lab.domain.models import Agent, AgentSetting
+from agent_lab.domain.models import Agent, AgentSetting, Message
 from agent_lab.domain.repositories.agents import (
     AgentNotFoundError,
     AgentRepository,
@@ -126,6 +126,20 @@ class TestAgentRepository:
         repo.delete_by_id(agent_id="agent-1", schema="test_schema")
 
         assert agent.is_active is False
+        session.commit.assert_called_once()
+
+    def test_delete_by_id_soft_deletes_agent_messages(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        session.query.return_value.filter.return_value.first.return_value = MagicMock(
+            spec=Agent
+        )
+
+        repo.delete_by_id(agent_id="agent-1", schema="test_schema")
+
+        session.query.return_value.filter.return_value.update.assert_called_once_with(
+            {Message.is_active: False}, synchronize_session=False
+        )
         session.commit.assert_called_once()
 
     def test_delete_by_id_not_found(self, mock_db):
@@ -254,3 +268,49 @@ class TestDatabaseSchemaName:
         db = self._db()
         with pytest.raises(ValueError):
             db.sanitize_schema_name(schema)
+
+
+class TestDatabaseSchemaBootstrap:
+    def _db(self):
+        with patch("agent_lab.infrastructure.database.sql.create_engine"):
+            from agent_lab.infrastructure.database.sql import Database
+
+            return Database("postgresql://x")
+
+    def test_schema_created_once_per_process(self):
+        db = self._db()
+        with (
+            patch.object(db, "create_database") as create_database,
+            patch.object(db, "session_factory"),
+        ):
+            with db.session("id_a"):
+                pass
+            with db.session("id_a"):
+                pass
+        assert create_database.call_count == 1
+
+    def test_each_schema_created_once(self):
+        db = self._db()
+        with (
+            patch.object(db, "create_database") as create_database,
+            patch.object(db, "session_factory"),
+        ):
+            for schema in ("id_a", "id_b", "id_a"):
+                with db.session(schema):
+                    pass
+        assert create_database.call_count == 2
+
+    def test_failed_bootstrap_is_retried(self):
+        db = self._db()
+        with (
+            patch.object(
+                db, "create_database", side_effect=[RuntimeError("db down"), None]
+            ) as create_database,
+            patch.object(db, "session_factory"),
+        ):
+            with pytest.raises(RuntimeError):
+                with db.session("id_a"):
+                    pass
+            with db.session("id_a"):
+                pass
+        assert create_database.call_count == 2

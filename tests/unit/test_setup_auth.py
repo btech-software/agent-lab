@@ -3,9 +3,14 @@ import time
 from unittest.mock import MagicMock, patch
 
 import pytest
+from fastapi import FastAPI
+from fastapi_keycloak_middleware.middleware import KeycloakMiddleware
 from jwcrypto import jwk, jwt
 
 from agent_lab.app_factory import setup_auth
+from agent_lab.infrastructure.auth.middleware import (
+    GenericUnauthorizedKeycloakMiddleware,
+)
 
 AUTH_URL = "http://keycloak.test"
 REALM = "agent-lab"
@@ -83,3 +88,24 @@ class TestSetupAuthClaimBinding:
         token = _signed_token(key, exp=int(time.time()) - 600)
         with pytest.raises(jwt.JWTExpired):
             _decode(token, key, options)
+
+
+def test_setup_auth_installs_generic_unauthorized_middleware():
+    container = MagicMock()
+    container.config.return_value = {
+        "auth": {
+            "enabled": True,
+            "url": AUTH_URL,
+            "realm": REALM,
+            "client_id": CLIENT_ID,
+            "client_secret": "secret",
+        },
+        "static": {},
+    }
+    app = FastAPI()
+
+    setup_auth(container, app, [])
+
+    classes = [m.cls for m in app.user_middleware]
+    assert classes.count(GenericUnauthorizedKeycloakMiddleware) == 1
+    assert KeycloakMiddleware not in classes

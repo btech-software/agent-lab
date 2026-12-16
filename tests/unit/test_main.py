@@ -1,15 +1,24 @@
 import os
 import re
-from unittest.mock import MagicMock
+import time
+from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
 
 from agent_lab.app_factory import (
+    DEFAULT_MAX_BODY_BYTES,
+    UPLOAD_MAX_BODY_BYTES,
     RouterMount,
     _setup_spa_fallback,
     _spa_auth_exclude_pattern,
+    setup_middleware,
+)
+from agent_lab.infrastructure.http.middleware import (
+    SECURITY_HEADERS,
+    MaxBodySizeMiddleware,
+    RateLimitMiddleware,
 )
 from agent_lab.main import app
 
@@ -21,6 +30,292 @@ def client():
 
 def _auth_headers():
     return {"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"}
+
+
+def _cors_app(cors_config: dict | None) -> FastAPI:
+    config = {"broker": {"url": "memory://"}, "rate_limit": {"enabled": False}}
+    if cors_config is not None:
+        config["cors"] = cors_config
+    container = MagicMock()
+    container.config.return_value = config
+    app = FastAPI()
+
+    @app.get("/ping")
+    def ping():
+        return {"ok": True}
+
+    setup_middleware(container, app)
+    return app
+
+
+class TestCors:
+    def test_no_cors_headers_when_allowlist_absent(self):
+        client = TestClient(_cors_app(None))
+        response = client.get("/ping", headers={"Origin": "https://attacker.com"})
+        assert "access-control-allow-origin" not in response.headers
+
+    def test_allowed_origin_is_echoed_with_credentials(self):
+        client = TestClient(_cors_app({"allow_origins": ["https://app.example.com"]}))
+        response = client.get("/ping", headers={"Origin": "https://app.example.com"})
+        assert (
+            response.headers["access-control-allow-origin"] == "https://app.example.com"
+        )
+        assert response.headers["access-control-allow-credentials"] == "true"
+
+    def test_lookalike_origin_not_echoed(self):
+        client = TestClient(_cors_app({"allow_origins": ["https://app.example.com"]}))
+        response = client.get(
+            "/ping", headers={"Origin": "https://app.example.com.evil.com"}
+        )
+        assert "access-control-allow-origin" not in response.headers
+
+    def test_null_origin_not_echoed(self):
+        client = TestClient(_cors_app({"allow_origins": ["https://app.example.com"]}))
+        response = client.get("/ping", headers={"Origin": "null"})
+        assert "access-control-allow-origin" not in response.headers
+
+    def test_preflight_from_unlisted_origin_rejected(self):
+        client = TestClient(_cors_app({"allow_origins": ["https://app.example.com"]}))
+        response = client.options(
+            "/ping",
+            headers={
+                "Origin": "https://attacker.com",
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert response.status_code == 400
+        assert "access-control-allow-origin" not in response.headers
+
+    def test_wildcard_origin_rejected_at_boot(self):
+        with pytest.raises(ValueError, match="explicit origins"):
+            _cors_app({"allow_origins": ["*"]})
+
+
+def _limited_cors_app() -> FastAPI:
+    config = {
+        "broker": {"url": "memory://"},
+        "rate_limit": {"enabled": True, "storage_uri": "memory://"},
+        "cors": {"allow_origins": ["https://app.example.com"]},
+    }
+    container = MagicMock()
+    container.config.return_value = config
+    application = FastAPI()
+
+    @application.post("/auth/login")
+    async def login(request: Request):
+        return {"n": len(await request.body())}
+
+    setup_middleware(container, application)
+    return application
+
+
+class TestCorsOrdering:
+    ORIGIN = {"Origin": "https://app.example.com"}
+
+    def test_preflights_do_not_consume_rate_limit(self):
+        client = TestClient(_limited_cors_app())
+        for _ in range(11):
+            response = client.options(
+                "/auth/login",
+                headers={**self.ORIGIN, "Access-Control-Request-Method": "POST"},
+            )
+            assert response.status_code == 200
+        statuses = [
+            client.post("/auth/login", headers=self.ORIGIN).status_code
+            for _ in range(10)
+        ]
+        assert 429 not in statuses
+
+    def test_429_carries_cors_header(self):
+        client = TestClient(_limited_cors_app())
+        responses = [client.post("/auth/login", headers=self.ORIGIN) for _ in range(11)]
+        assert responses[10].status_code == 429
+        assert (
+            responses[10].headers["access-control-allow-origin"]
+            == "https://app.example.com"
+        )
+
+    def test_413_carries_cors_header(self):
+        response = TestClient(_limited_cors_app()).post(
+            "/auth/login", headers=self.ORIGIN, content=b"x" * 2 * 1024 * 1024
+        )
+        assert response.status_code == 413
+        assert (
+            response.headers["access-control-allow-origin"] == "https://app.example.com"
+        )
+
+
+class TestSecurityHeaders:
+    @staticmethod
+    def _client() -> TestClient:
+        config = {"broker": {"url": "memory://"}, "rate_limit": {"enabled": False}}
+        container = MagicMock()
+        container.config.return_value = config
+        application = FastAPI()
+
+        @application.get("/ping")
+        def ping():
+            return {"ok": True}
+
+        @application.get("/deny")
+        def deny():
+            raise HTTPException(401, "x")
+
+        @application.get("/own-csp")
+        def own_csp():
+            return Response(
+                "x", headers={"Content-Security-Policy": "default-src 'none'"}
+            )
+
+        setup_middleware(container, application)
+        return TestClient(application)
+
+    def _assert_headers(self, response):
+        for name, value in SECURITY_HEADERS.items():
+            assert response.headers[name] == value
+
+    def test_headers_on_success(self):
+        self._assert_headers(self._client().get("/ping"))
+
+    def test_headers_on_404(self):
+        self._assert_headers(self._client().get("/missing"))
+
+    def test_headers_on_401(self):
+        self._assert_headers(self._client().get("/deny"))
+
+    def test_route_set_header_is_preserved(self):
+        response = self._client().get("/own-csp")
+        assert response.headers["content-security-policy"] == "default-src 'none'"
+
+
+class TestMaxBodySize:
+    handler_calls: list = []
+
+    @classmethod
+    def _build(cls, application: FastAPI) -> FastAPI:
+        async def handler(request: Request):
+            cls.handler_calls.append(1)
+            body = await request.body()
+            return {"n": len(body)}
+
+        application.add_api_route("/echo", handler, methods=["POST"])
+        application.add_api_route("/attachments/upload", handler, methods=["POST"])
+        return application
+
+    @classmethod
+    def _client(cls) -> TestClient:
+        cls.handler_calls.clear()
+        application = cls._build(FastAPI())
+        application.add_middleware(
+            MaxBodySizeMiddleware,
+            default_max_bytes=1024,
+            path_limits={"/attachments/upload": 4096},
+        )
+        return TestClient(application)
+
+    def test_declared_oversize_rejected_before_handler(self):
+        response = self._client().post("/echo", content=b"x" * 2048)
+        assert response.status_code == 413
+        assert response.json() == {
+            "detail": "Request body exceeds the maximum allowed size of 1024 bytes"
+        }
+        assert self.handler_calls == []
+
+    def test_chunked_oversize_rejected(self):
+        response = self._client().post("/echo", content=iter([b"x" * 800, b"x" * 800]))
+        assert response.status_code == 413
+
+    def test_within_limit_passes(self):
+        response = self._client().post("/echo", content=b"x" * 1000)
+        assert response.status_code == 200
+        assert response.json() == {"n": 1000}
+
+    def test_upload_path_allows_ten_mebibytes(self):
+        application = self._build(FastAPI())
+        application.add_middleware(
+            MaxBodySizeMiddleware,
+            default_max_bytes=DEFAULT_MAX_BODY_BYTES,
+            path_limits={"/attachments/upload": UPLOAD_MAX_BODY_BYTES},
+        )
+        response = TestClient(application).post(
+            "/attachments/upload", content=b"x" * (10 * 1024 * 1024)
+        )
+        assert response.status_code == 200
+
+    def test_413_carries_security_headers(self):
+        config = {"broker": {"url": "memory://"}, "rate_limit": {"enabled": False}}
+        container = MagicMock()
+        container.config.return_value = config
+        application = self._build(FastAPI())
+        setup_middleware(container, application)
+        response = TestClient(application).post("/echo", content=b"x" * 2 * 1024 * 1024)
+        assert response.status_code == 413
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+
+class TestMaxBodySizeBehindBaseHTTPMiddleware:
+    """Chunked bodies must yield 413 through BaseHTTPMiddleware layers."""
+
+    @staticmethod
+    def _client(route: str) -> TestClient:
+        from pydantic import BaseModel
+
+        from agent_lab.infrastructure.http.middleware import SecurityHeadersMiddleware
+
+        class Payload(BaseModel):
+            text: str
+
+        application = FastAPI()
+
+        @application.post("/raw")
+        async def raw(request: Request):
+            return {"n": len(await request.body())}
+
+        @application.post("/model")
+        async def model(payload: Payload):
+            return {"n": len(payload.text)}
+
+        @application.middleware("http")
+        async def passthrough(request: Request, call_next):
+            return await call_next(request)
+
+        application.add_middleware(
+            MaxBodySizeMiddleware, default_max_bytes=1024, path_limits={}
+        )
+        application.add_middleware(SecurityHeadersMiddleware)
+        return TestClient(application)
+
+    def test_chunked_raw_body_route_gets_413_with_security_headers(self):
+        response = self._client("/raw").post(
+            "/raw", content=iter([b"x" * 800, b"x" * 800])
+        )
+        assert response.status_code == 413
+        assert response.json() == {
+            "detail": "Request body exceeds the maximum allowed size of 1024 bytes"
+        }
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+    def test_chunked_pydantic_body_route_gets_413(self):
+        chunks = [b'{"text": "', b"x" * 800, b"x" * 800, b'"}']
+        response = self._client("/model").post(
+            "/model",
+            content=iter(chunks),
+            headers={"Content-Type": "application/json"},
+        )
+        assert response.status_code == 413
+
+    def test_unrelated_exception_still_propagates(self):
+        application = FastAPI()
+
+        @application.post("/boom")
+        async def boom(request: Request):
+            raise RuntimeError("boom")
+
+        application.add_middleware(
+            MaxBodySizeMiddleware, default_max_bytes=1024, path_limits={}
+        )
+        client = TestClient(application, raise_server_exceptions=False)
+        assert client.post("/boom", content=b"x").status_code == 500
 
 
 class TestExceptionHandler:
@@ -69,6 +364,46 @@ class TestMcpSlashRewrite:
         """GET /mcp/ should work directly."""
         response = client.get("/mcp/")
         assert response.status_code != 404
+
+
+class TestMcpAuthorizeState:
+    URL = (
+        "/mcp/authorize?client_id=x&response_type=code&redirect_uri=http://localhost/cb"
+    )
+    BODY = {
+        "error": "invalid_request",
+        "error_description": "state parameter is required",
+    }
+
+    def test_missing_state_rejected(self, client):
+        response = client.get(self.URL, follow_redirects=False)
+        assert response.status_code == 400
+        assert response.json() == self.BODY
+
+    def test_missing_state_response_has_security_headers(self, client):
+        response = client.get(self.URL, follow_redirects=False)
+        assert response.status_code == 400
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+    def test_blank_state_rejected(self, client):
+        response = client.get(self.URL + "&state=%20", follow_redirects=False)
+        assert response.status_code == 400
+        assert response.json() == self.BODY
+
+    def test_post_rejected_with_405(self, client):
+        response = client.post(
+            "/mcp/authorize",
+            data={"client_id": "x", "response_type": "code"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 405
+        assert response.json() == {"detail": "Method not allowed"}
+        assert response.headers["allow"] == "GET"
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+    def test_present_state_passes_check(self, client):
+        response = client.get(self.URL + "&state=abc", follow_redirects=False)
+        assert "state parameter is required" not in response.text
 
 
 class TestStaticBranding:
@@ -224,3 +559,98 @@ class TestSpaAuthExclude:
             "/openapi.json",
         ):
             assert not pattern.match(path), path
+
+
+class TestRateLimit:
+    @staticmethod
+    def _app() -> FastAPI:
+        application = FastAPI()
+
+        @application.post("/auth/login")
+        def login():
+            return {"ok": True}
+
+        @application.get("/other")
+        def other():
+            return {"ok": True}
+
+        application.add_middleware(
+            RateLimitMiddleware,
+            rules={"/auth/login": "2/minute"},
+            storage_uri="memory://",
+        )
+        return application
+
+    def test_third_request_is_429(self):
+        client = TestClient(self._app())
+        responses = [client.post("/auth/login") for _ in range(3)]
+        assert [r.status_code for r in responses] == [200, 200, 429]
+        assert responses[2].json() == {"detail": "Too many requests"}
+        retry_after = responses[2].headers["Retry-After"]
+        assert retry_after.isdigit() and int(retry_after) >= 1
+
+    def test_unlisted_path_not_limited(self):
+        client = TestClient(self._app())
+        assert [client.get("/other").status_code for _ in range(5)] == [200] * 5
+
+    def test_buckets_are_per_client_ip(self):
+        application = self._app()
+        first = TestClient(application, client=("1.1.1.1", 1))
+        second = TestClient(application, client=("2.2.2.2", 1))
+        statuses = [first.post("/auth/login").status_code for _ in range(2)]
+        statuses.append(second.post("/auth/login").status_code)
+        assert statuses == [200, 200, 200]
+
+    def test_disabled_by_config(self):
+        application = _cors_app(None)
+        assert RateLimitMiddleware not in [m.cls for m in application.user_middleware]
+
+    def test_rate_limit_headers_on_allowed_and_limited(self):
+        client = TestClient(self._app())
+        before = time.time()
+        responses = [client.post("/auth/login") for _ in range(3)]
+        after = time.time()
+        assert [r.headers["X-RateLimit-Limit"] for r in responses] == ["2"] * 3
+        assert [r.headers["X-RateLimit-Remaining"] for r in responses] == [
+            "1",
+            "0",
+            "0",
+        ]
+        for response in responses:
+            reset = response.headers["X-RateLimit-Reset"]
+            assert reset.isdigit()
+            assert before - 1 <= int(reset) <= after + 61
+
+    def test_no_rate_limit_headers_on_unlisted_path(self):
+        response = TestClient(self._app()).get("/other")
+        assert "x-ratelimit-limit" not in response.headers
+
+    def test_storage_failure_fails_open(self):
+        client = TestClient(self._app())
+        with patch(
+            "limits.strategies.FixedWindowRateLimiter.hit",
+            side_effect=ConnectionError("redis down"),
+        ):
+            response = client.post("/auth/login")
+        assert response.status_code == 200
+        assert "x-ratelimit-limit" not in response.headers
+
+    def test_429_carries_security_headers(self):
+        config = {
+            "broker": {"url": "memory://"},
+            "rate_limit": {"enabled": True, "storage_uri": "memory://"},
+        }
+        container = MagicMock()
+        container.config.return_value = config
+        application = FastAPI()
+
+        @application.post("/auth/login")
+        def login():
+            return {"ok": True}
+
+        setup_middleware(container, application)
+        client = TestClient(application)
+        statuses = [client.post("/auth/login") for _ in range(11)]
+        assert statuses[9].status_code == 200
+        assert statuses[10].status_code == 429
+        assert statuses[10].headers["x-content-type-options"] == "nosniff"
