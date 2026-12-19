@@ -7,7 +7,10 @@ from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from pydantic import ValidationError
 from starlette.requests import Request
 
-from agent_lab.domain.exceptions.base import LanguageModelProviderError
+from agent_lab.domain.exceptions.base import (
+    LanguageModelProviderError,
+    RateLimitExceededError,
+)
 from agent_lab.domain.repositories.agents import AgentNotFoundError
 from agent_lab.interface.api.openai.adapter import OpenAIChatCompletionAdapter
 from agent_lab.interface.api.openai.endpoints import create_chat_completion
@@ -340,6 +343,7 @@ class TestOpenAIChatCompletionsEndpoint:
                 }
             ),
             openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
             user=user,
         )
 
@@ -379,6 +383,7 @@ class TestOpenAIChatCompletionsEndpoint:
                 }
             ),
             openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
             user=None,
         )
 
@@ -403,6 +408,7 @@ class TestOpenAIChatCompletionsEndpoint:
         response = await create_chat_completion(
             _request(None, raw_body=b"{not json"),
             openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
             user=None,
         )
         assert response.status_code == 400
@@ -417,6 +423,7 @@ class TestOpenAIChatCompletionsEndpoint:
         response = await create_chat_completion(
             _request({"messages": [{"role": "user", "content": "hi"}]}),
             openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
             user=None,
         )
         assert response.status_code == 400
@@ -436,6 +443,7 @@ class TestOpenAIChatCompletionsEndpoint:
                 }
             ),
             openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
             user=None,
         )
         assert response.status_code == 404
@@ -460,6 +468,7 @@ class TestOpenAIChatCompletionsEndpoint:
                 }
             ),
             openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
             user=None,
         )
         assert response.status_code == 400
@@ -480,6 +489,7 @@ class TestOpenAIChatCompletionsEndpoint:
                 }
             ),
             openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
             user=None,
         )
         assert response.status_code == 502
@@ -499,6 +509,7 @@ class TestOpenAIChatCompletionsEndpoint:
                 }
             ),
             openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
             user=None,
         )
         assert response.status_code == 400
@@ -519,9 +530,35 @@ class TestOpenAIChatCompletionsEndpoint:
                 }
             ),
             openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
             user=None,
         )
         assert response.status_code == 500
         payload = json.loads(response.body)
         assert payload["error"]["type"] == "server_error"
         assert payload["error"]["code"] == "internal_error"
+
+    @pytest.mark.asyncio
+    async def test_rate_limit_check_uses_schema_and_429_uses_openai_envelope(self):
+        adapter = _adapter_mock()
+        limiter = MagicMock()
+        limiter.check.side_effect = RateLimitExceededError()
+
+        response = await create_chat_completion(
+            _request(
+                {
+                    "model": "agent-1",
+                    "messages": [{"role": "user", "content": "hi"}],
+                }
+            ),
+            openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=limiter,
+            user=SimpleNamespace(id="user-1"),
+        )
+
+        limiter.check.assert_called_once_with("user_1", "chat")
+        adapter.create_chat_completion.assert_not_awaited()
+        assert response.status_code == 429
+        payload = json.loads(response.body)
+        assert payload["error"]["type"] == "rate_limit_error"
+        assert payload["error"]["code"] == "rate_limit_exceeded"

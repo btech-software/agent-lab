@@ -63,6 +63,13 @@ def openai_http_error_response(
             error_type="server_error",
             code="server_error",
         )
+    if status_code == 429:
+        return openai_error_response(
+            status_code,
+            message,
+            error_type="rate_limit_error",
+            code="rate_limit_exceeded",
+        )
     if status_code in (401, 403):
         return openai_error_response(
             status_code,

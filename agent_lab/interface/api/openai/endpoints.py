@@ -20,6 +20,7 @@ from agent_lab.interface.api.openai.errors import (
 )
 from agent_lab.interface.api.openai.models_adapter import OpenAIModelsAdapter
 from agent_lab.interface.api.openai.schema import ChatCompletionRequest
+from agent_lab.services.openai_rate_limiter import OpenAIRateLimiter
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -44,9 +45,17 @@ async def list_models(
         OpenAIModelsAdapter,
         Depends(Provide[Container.openai_models_adapter]),
     ],
+    openai_rate_limiter: Annotated[
+        OpenAIRateLimiter,
+        Depends(Provide[Container.openai_rate_limiter]),
+    ],
     user: Annotated[User, Depends(get_user)],
 ):
     schema = get_schema(user.id if user is not None else None)
+    try:
+        openai_rate_limiter.check(schema, "models")
+    except HTTPException as error:
+        return openai_http_error_response(error)
     try:
         models = openai_models_adapter.list_models(schema)
     except HTTPException as error:
@@ -82,6 +91,10 @@ async def create_chat_completion(
         OpenAIChatCompletionAdapter,
         Depends(Provide[Container.openai_chat_completion_adapter]),
     ],
+    openai_rate_limiter: Annotated[
+        OpenAIRateLimiter,
+        Depends(Provide[Container.openai_rate_limiter]),
+    ],
     user: Annotated[User, Depends(get_user)],
 ):
     try:
@@ -99,6 +112,10 @@ async def create_chat_completion(
         return _validation_error_response(error)
 
     schema = get_schema(user.id if user is not None else None)
+    try:
+        openai_rate_limiter.check(schema, "chat")
+    except HTTPException as error:
+        return openai_http_error_response(error)
     try:
         completion = await openai_chat_completion_adapter.create_chat_completion(
             chat_request, schema

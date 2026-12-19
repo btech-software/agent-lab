@@ -7,6 +7,7 @@ import pytest
 from openai.types import Model as OpenAISDKModel
 
 from agent_lab.app_factory import _builtin_router_mounts
+from agent_lab.domain.exceptions.base import RateLimitExceededError
 from agent_lab.interface.api.openai.endpoints import list_models
 from agent_lab.interface.api.openai.models_adapter import OpenAIModelsAdapter
 from agent_lab.interface.api.openai.schema import OpenAIModel, OpenAIModelList
@@ -44,8 +45,10 @@ class TestOpenAIModelsEndpoint:
             data=[OpenAIModel(id="agent-one", created=1700000000)]
         )
 
+        limiter = MagicMock()
         response = await list_models(
             openai_models_adapter=adapter,
+            openai_rate_limiter=limiter,
             user=SimpleNamespace(id="user-1"),
         )
 
@@ -67,13 +70,18 @@ class TestOpenAIModelsEndpoint:
         assert parsed.object == "model"
         assert parsed.owned_by == "agent-lab"
         adapter.list_models.assert_called_once_with("user_1")
+        limiter.check.assert_called_once_with("user_1", "models")
 
     @pytest.mark.asyncio
     async def test_uses_public_schema_when_user_is_none(self):
         adapter = MagicMock()
         adapter.list_models.return_value = OpenAIModelList(data=[])
 
-        response = await list_models(openai_models_adapter=adapter, user=None)
+        response = await list_models(
+            openai_models_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
+            user=None,
+        )
 
         assert response.status_code == 200
         assert json.loads(response.body) == {"object": "list", "data": []}
@@ -84,12 +92,36 @@ class TestOpenAIModelsEndpoint:
         adapter = MagicMock()
         adapter.list_models.side_effect = RuntimeError("unexpected")
 
-        response = await list_models(openai_models_adapter=adapter, user=None)
+        response = await list_models(
+            openai_models_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
+            user=None,
+        )
 
         assert response.status_code == 500
         payload = json.loads(response.body)
         assert payload["error"]["type"] == "server_error"
         assert payload["error"]["code"] == "internal_error"
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_check_uses_schema_and_429_uses_openai_envelope():
+    adapter = MagicMock()
+    limiter = MagicMock()
+    limiter.check.side_effect = RateLimitExceededError()
+
+    response = await list_models(
+        openai_models_adapter=adapter,
+        openai_rate_limiter=limiter,
+        user=SimpleNamespace(id="user-1"),
+    )
+
+    limiter.check.assert_called_once_with("user_1", "models")
+    adapter.list_models.assert_not_called()
+    assert response.status_code == 429
+    payload = json.loads(response.body)
+    assert payload["error"]["type"] == "rate_limit_error"
+    assert payload["error"]["code"] == "rate_limit_exceeded"
 
 
 def test_models_route_is_mounted_at_v1():

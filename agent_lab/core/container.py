@@ -36,7 +36,16 @@ from agent_lab.services.integrations import IntegrationService
 from agent_lab.services.language_model_settings import LanguageModelSettingService
 from agent_lab.services.language_models import LanguageModelService
 from agent_lab.services.messages import MessageService
+from agent_lab.services.openai_rate_limiter import OpenAIRateLimiter
 from agent_lab.services.tasks import TaskNotificationService
+
+
+def _build_openai_rate_limiter(config: dict) -> OpenAIRateLimiter:
+    rate_limit = config.get("rate_limit") or {}
+    return OpenAIRateLimiter(
+        enabled=rate_limit.get("enabled", True),
+        storage_uri=rate_limit.get("storage_uri") or config["broker"]["url"],
+    )
 
 
 class Container(containers.DeclarativeContainer):
@@ -193,6 +202,8 @@ class Container(containers.DeclarativeContainer):
         OpenAIModelsAdapter,
         agent_service=agent_service,
     )
+
+    openai_rate_limiter = providers.Factory(_build_openai_rate_limiter, config=config)
 
     user_prompt_resolver = providers.Singleton(
         UserPromptResolver,
