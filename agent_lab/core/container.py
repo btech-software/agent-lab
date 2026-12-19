@@ -204,7 +204,7 @@ class Container(containers.DeclarativeContainer):
         agent_service=agent_service,
     )
 
-    openai_rate_limiter = providers.Factory(_build_openai_rate_limiter, config=config)
+    openai_rate_limiter = providers.Singleton(_build_openai_rate_limiter, config=config)
 
     user_prompt_resolver = providers.Singleton(
         UserPromptResolver,
