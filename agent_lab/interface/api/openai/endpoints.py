@@ -2,6 +2,8 @@ import json
 import logging
 from typing import Annotated, AsyncIterator, List
 
+from anyio import to_thread
+
 from dependency_injector.wiring import inject, Provide
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -53,7 +55,7 @@ async def list_models(
 ):
     schema = get_schema(user.id if user is not None else None)
     try:
-        openai_rate_limiter.check(schema, "models")
+        await to_thread.run_sync(openai_rate_limiter.check, schema, "models")
     except HTTPException as error:
         return openai_http_error_response(error)
     try:
@@ -113,7 +115,7 @@ async def create_chat_completion(
 
     schema = get_schema(user.id if user is not None else None)
     try:
-        openai_rate_limiter.check(schema, "chat")
+        await to_thread.run_sync(openai_rate_limiter.check, schema, "chat")
     except HTTPException as error:
         return openai_http_error_response(error)
     try:
