@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Annotated, AsyncIterator, List
+from typing import Annotated, AsyncIterator
 
 from anyio import to_thread
 
@@ -119,9 +119,18 @@ async def create_chat_completion(
     except HTTPException as error:
         return openai_http_error_response(error)
     try:
-        completion = await openai_chat_completion_adapter.create_chat_completion(
-            chat_request, schema
-        )
+        if chat_request.stream:
+            include_usage = bool(
+                chat_request.stream_options
+                and chat_request.stream_options.include_usage
+            )
+            payloads = await openai_chat_completion_adapter.open_chat_completion_stream(
+                chat_request, schema, include_usage
+            )
+        else:
+            completion = await openai_chat_completion_adapter.create_chat_completion(
+                chat_request, schema
+            )
     except OpenAIRequestError as error:
         return openai_error_response(
             400, error.message, param=error.param, code=error.code
@@ -138,11 +147,8 @@ async def create_chat_completion(
         )
 
     if chat_request.stream:
-        include_usage = bool(
-            chat_request.stream_options and chat_request.stream_options.include_usage
-        )
         return StreamingResponse(
-            _sse_events(completion.stream_payloads(include_usage)),
+            _sse_events(payloads),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
@@ -162,7 +168,7 @@ def _validation_error_response(error: ValidationError) -> JSONResponse:
     return openai_error_response(400, message, param=param, code=code)
 
 
-async def _sse_events(payloads: List[dict]) -> AsyncIterator[str]:
-    for payload in payloads:
+async def _sse_events(payloads: AsyncIterator[dict]) -> AsyncIterator[str]:
+    async for payload in payloads:
         yield f"data: {json.dumps(payload, separators=(',', ':'))}\n\n"
     yield "data: [DONE]\n\n"

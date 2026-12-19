@@ -61,6 +61,21 @@ def _adapter_mock(result=None, side_effect=None):
     return adapter
 
 
+def _streaming_adapter_mock(payloads=(), side_effect=None):
+    adapter = MagicMock()
+
+    async def iterator():
+        for payload in payloads:
+            yield payload
+
+    adapter.open_chat_completion_stream = AsyncMock(
+        side_effect=side_effect
+        if side_effect is not None
+        else (lambda *args, **kwargs: iterator())
+    )
+    return adapter
+
+
 class TestOpenAIChatCompletionAdapter:
     @pytest.mark.asyncio
     async def test_posts_prompt_and_returns_assistant_content_with_usage(self):
@@ -464,20 +479,21 @@ class TestOpenAIChatCompletionsEndpoint:
         assert adapter.create_chat_completion.await_args.args[1] == "user_1"
 
     @pytest.mark.asyncio
-    async def test_streaming_emits_openai_chunks_and_done(self):
-        from agent_lab.interface.api.openai.adapter import (
-            ChatCompletion as CompletionResult,
-            ChatCompletionChoice,
-        )
-
-        completion = CompletionResult(
-            id="chatcmpl-1",
-            created=1700000000,
-            model="agent-1",
-            choices=[ChatCompletionChoice(index=0, content="hello stream")],
-            usage={"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3},
-        )
-        adapter = _adapter_mock(completion)
+    async def test_streaming_endpoint_serializes_async_chunks_and_done(self):
+        chunk = {
+            "id": "chatcmpl-1",
+            "object": "chat.completion.chunk",
+            "created": 1700000000,
+            "model": "agent-1",
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {"content": "hello stream"},
+                    "finish_reason": None,
+                }
+            ],
+        }
+        adapter = _streaming_adapter_mock([chunk])
 
         response = await create_chat_completion(
             _request(
@@ -496,17 +512,73 @@ class TestOpenAIChatCompletionsEndpoint:
         assert response.status_code == 200
         assert response.media_type == "text/event-stream"
         chunks = []
-        async for chunk in response.body_iterator:
-            text = chunk.decode() if isinstance(chunk, bytes) else chunk
-            chunks.append(text)
-        events = [event for chunk in chunks for event in chunk.split("\n\n") if event]
+        async for part in response.body_iterator:
+            chunks.append(part.decode() if isinstance(part, bytes) else part)
+        events = [event for part in chunks for event in part.split("\n\n") if event]
         assert events[-1] == "data: [DONE]"
-        payloads = [json.loads(event.removeprefix("data: ")) for event in events[:-1]]
-        parsed = [ChatCompletionChunk.model_validate(payload) for payload in payloads]
-        assert all(chunk.object == "chat.completion.chunk" for chunk in parsed)
-        assert parsed[1].choices[0].delta.content == "hello stream"
-        assert parsed[-1].choices == []
-        assert parsed[-1].usage.total_tokens == 3
+        payload = json.loads(events[0].removeprefix("data: "))
+        parsed = ChatCompletionChunk.model_validate(payload)
+        assert parsed.object == "chat.completion.chunk"
+        assert parsed.choices[0].delta.content == "hello stream"
+        adapter.open_chat_completion_stream.assert_awaited_once()
+        assert adapter.open_chat_completion_stream.await_args.args[2] is True
+
+    @pytest.mark.asyncio
+    async def test_streaming_setup_error_returns_json_404(self):
+        adapter = _streaming_adapter_mock(side_effect=AgentNotFoundError("agent-1"))
+
+        response = await create_chat_completion(
+            _request(
+                {
+                    "model": "agent-1",
+                    "messages": [{"role": "user", "content": "hello"}],
+                    "stream": True,
+                }
+            ),
+            openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
+            user=None,
+        )
+
+        assert response.status_code == 404
+        assert response.media_type == "application/json"
+        payload = json.loads(response.body)
+        assert payload["error"]["code"] == "model_not_found"
+        assert payload["error"]["param"] == "model"
+
+    @pytest.mark.asyncio
+    async def test_streaming_error_event_then_done(self):
+        error_payload = {
+            "error": {
+                "message": "upstream failed",
+                "type": "server_error",
+                "param": None,
+                "code": "server_error",
+            }
+        }
+        adapter = _streaming_adapter_mock([error_payload])
+
+        response = await create_chat_completion(
+            _request(
+                {
+                    "model": "agent-1",
+                    "messages": [{"role": "user", "content": "hello"}],
+                    "stream": True,
+                }
+            ),
+            openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
+            user=None,
+        )
+
+        chunks = []
+        async for part in response.body_iterator:
+            chunks.append(part.decode() if isinstance(part, bytes) else part)
+        events = [event for part in chunks for event in part.split("\n\n") if event]
+        assert events[-2] == (
+            "data: " + json.dumps(error_payload, separators=(",", ":"))
+        )
+        assert events[-1] == "data: [DONE]"
 
     @pytest.mark.asyncio
     async def test_invalid_json_returns_openai_error(self):
