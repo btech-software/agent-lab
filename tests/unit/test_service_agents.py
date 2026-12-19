@@ -10,6 +10,9 @@ from agent_lab.interface.api.agents.schema import (
     AgentCreateRequest,
     AgentUpdateRequest,
 )
+from agent_lab.services.agent_types.test_echo.test_echo_agent import (  # noqa: F401
+    TestEchoAgent as _TestEchoAgent,
+)
 from agent_lab.services.agents import AgentService
 
 

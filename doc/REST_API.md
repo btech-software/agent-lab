@@ -89,11 +89,22 @@ against the [registry](DEV_GUIDE.md#register-the-agent-with-discoverable_agent).
 | POST | `/v1/chat/completions` | OpenAI Chat Completions adapter over an agent's post-message flow |
 
 `GET /v1/models` exposes each configured agent as an OpenAI model whose `id` is
-the agent name. `model` in a chat completion request is that agent name. The chat
-endpoint returns OpenAI `chat.completion` (or `chat.completion.chunk` SSE when
-`stream: true`) payloads and OpenAI-style error objects; standard request fields
-are accepted, while generation options stay with the agent and language-model
-configuration.
+the active agent name for the caller's tenant. `model` in a chat completion
+request is that active agent name; creating an agent with a duplicate active name
+returns `409 Conflict`. The chat endpoint returns OpenAI `chat.completion` (or
+`chat.completion.chunk` SSE when `stream: true`) payloads and OpenAI-style error
+objects; standard request fields are accepted, while generation options stay with
+the agent and language-model configuration.
+
+- Both `/v1/models` and `/v1/chat/completions` enforce per-tenant rate limits.
+- Streaming consumes Redis pub/sub task updates and emits SSE `chat.completion.chunk`
+  events followed by a final `data: [DONE]` event.
+- OpenAI error envelopes use `413 request_too_large` when the request body exceeds
+  the `/v1` body limit and `429 rate_limit_exceeded` when the tenant rate limit is
+  exhausted.
+- Only `system`/`developer` instructions and the latest `user` message are submitted
+  to the agent; conversation history is persisted server-side by the agent
+  checkpointer.
 
 ### Language models
 
