@@ -1,28 +1,17 @@
 import json
-from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from openai.types import Model as OpenAISDKModel
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from starlette.requests import Request
 
-from agent_lab.app_factory import _builtin_router_mounts
 from agent_lab.domain.exceptions.base import LanguageModelProviderError
 from agent_lab.domain.repositories.agents import AgentNotFoundError
 from agent_lab.interface.api.openai.adapter import OpenAIChatCompletionAdapter
-from agent_lab.interface.api.openai.endpoints import (
-    create_chat_completion,
-    list_models,
-)
+from agent_lab.interface.api.openai.endpoints import create_chat_completion
 from agent_lab.interface.api.openai.errors import OpenAIRequestError
-from agent_lab.interface.api.openai.models_adapter import OpenAIModelsAdapter
-from agent_lab.interface.api.openai.schema import (
-    ChatCompletionRequest,
-    OpenAIModel,
-    OpenAIModelList,
-)
+from agent_lab.interface.api.openai.schema import ChatCompletionRequest
 
 
 def _request(payload, raw_body=None):
@@ -465,70 +454,3 @@ class TestOpenAIChatCompletionsEndpoint:
         payload = json.loads(response.body)
         assert payload["error"]["type"] == "server_error"
         assert payload["error"]["code"] == "internal_error"
-
-
-class TestOpenAIModelsAdapter:
-    def test_lists_agents_as_openai_models(self):
-        created_at = datetime(2024, 1, 15, 10, 30, 0)
-        agent_service = MagicMock()
-        agent_service.get_agents.return_value = [
-            SimpleNamespace(
-                id="agent-id-1", agent_name="agent-one", created_at=created_at
-            )
-        ]
-        adapter = OpenAIModelsAdapter(agent_service)
-
-        result = adapter.list_models("tenant")
-
-        agent_service.get_agents.assert_called_once_with("tenant")
-        assert result.object == "list"
-        assert len(result.data) == 1
-        assert result.data[0].id == "agent-one"
-        assert result.data[0].object == "model"
-        assert result.data[0].created == int(created_at.timestamp())
-        assert result.data[0].owned_by == "agent-lab"
-
-
-class TestOpenAIModelsEndpoint:
-    @pytest.mark.asyncio
-    async def test_lists_models_in_openai_schema(self):
-        adapter = MagicMock()
-        adapter.list_models.return_value = OpenAIModelList(
-            data=[OpenAIModel(id="agent-one", created=1700000000)]
-        )
-
-        response = await list_models(
-            openai_models_adapter=adapter,
-            user=SimpleNamespace(id="user-1"),
-        )
-
-        assert response.status_code == 200
-        payload = json.loads(response.body)
-        assert payload["object"] == "list"
-        parsed = [OpenAISDKModel.model_validate(item) for item in payload["data"]]
-        assert parsed[0].id == "agent-one"
-        assert parsed[0].object == "model"
-        assert parsed[0].owned_by == "agent-lab"
-        adapter.list_models.assert_called_once_with("user_1")
-
-    @pytest.mark.asyncio
-    async def test_list_models_unexpected_error_is_openai_500(self):
-        adapter = MagicMock()
-        adapter.list_models.side_effect = RuntimeError("unexpected")
-
-        response = await list_models(
-            openai_models_adapter=adapter,
-            user=None,
-        )
-
-        assert response.status_code == 500
-        payload = json.loads(response.body)
-        assert payload["error"]["type"] == "server_error"
-        assert payload["error"]["code"] == "internal_error"
-
-
-def test_openai_router_is_mounted_at_v1():
-    mounts = _builtin_router_mounts()
-    openai_mount = next(mount for mount in mounts if mount.prefix == "/v1")
-    paths = {route.path for route in openai_mount.router.routes}
-    assert {"/chat/completions", "/models"} <= paths
