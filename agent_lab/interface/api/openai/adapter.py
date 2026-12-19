@@ -163,25 +163,30 @@ class OpenAIChatCompletionAdapter:
                         schema=schema,
                     )
                 )
+            return ChatCompletion(
+                id=f"chatcmpl-{assistant_messages[0].id}",
+                created=int(time.time()),
+                model=request.model,
+                choices=[
+                    ChatCompletionChoice(index=index, content=message.message_content)
+                    for index, message in enumerate(assistant_messages)
+                ],
+                usage=_aggregate_usage(assistant_messages),
+            )
         except Exception:
-            try:
-                self.message_service.delete_message_by_id(human_message.id, schema)
-            except Exception:
-                logger.exception(
-                    "failed to roll back human message %s", human_message.id
-                )
+            self._cleanup_messages(human_message, assistant_messages, schema)
             raise
 
-        return ChatCompletion(
-            id=f"chatcmpl-{assistant_messages[0].id}",
-            created=int(time.time()),
-            model=request.model,
-            choices=[
-                ChatCompletionChoice(index=index, content=message.message_content)
-                for index, message in enumerate(assistant_messages)
-            ],
-            usage=_aggregate_usage(assistant_messages),
-        )
+    def _cleanup_messages(self, human_message, assistant_messages, schema: str) -> None:
+        for message in assistant_messages:
+            try:
+                self.message_service.delete_message_by_id(message.id, schema)
+            except Exception:
+                logger.exception("failed to roll back assistant message %s", message.id)
+        try:
+            self.message_service.delete_message_by_id(human_message.id, schema)
+        except Exception:
+            logger.exception("failed to roll back human message %s", human_message.id)
 
     def _resolve_agent_by_name(self, model_name: str, schema: str):
         return self.agent_service.get_agent_by_name(model_name, schema)
@@ -202,6 +207,13 @@ def _aggregate_usage(assistant_messages) -> dict:
     }
 
 
+def _safe_int(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _extract_usage(response_data) -> dict:
     empty = {"prompt_tokens": 0, "completion_tokens": 0}
     if not isinstance(response_data, dict):
@@ -216,8 +228,8 @@ def _extract_usage(response_data) -> dict:
         if isinstance(usage_metadata, dict):
             if "input_tokens" in usage_metadata and "output_tokens" in usage_metadata:
                 return {
-                    "prompt_tokens": int(usage_metadata["input_tokens"]),
-                    "completion_tokens": int(usage_metadata["output_tokens"]),
+                    "prompt_tokens": _safe_int(usage_metadata["input_tokens"]),
+                    "completion_tokens": _safe_int(usage_metadata["output_tokens"]),
                 }
         response_metadata = item.get("response_metadata")
         token_usage = (
@@ -234,7 +246,7 @@ def _extract_usage(response_data) -> dict:
             <= token_usage.keys()
         ):
             return {
-                "prompt_tokens": int(token_usage["prompt_tokens"]),
-                "completion_tokens": int(token_usage["completion_tokens"]),
+                "prompt_tokens": _safe_int(token_usage["prompt_tokens"]),
+                "completion_tokens": _safe_int(token_usage["completion_tokens"]),
             }
     return empty

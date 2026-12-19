@@ -235,6 +235,109 @@ class TestOpenAIChatCompletionAdapter:
         assert [choice.content for choice in result.choices] == ["one", "two"]
 
     @pytest.mark.asyncio
+    async def test_n_choice_failure_rolls_back_all_messages(self):
+        agent_service = MagicMock()
+        agent_service.get_agent_by_name.return_value = SimpleNamespace(
+            id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
+        )
+        agent_registry = MagicMock()
+        agent_registry.get_agent.return_value = object()
+        message_service = MagicMock()
+        message_service.create_message.side_effect = [
+            SimpleNamespace(id="human-1"),
+            SimpleNamespace(
+                id="assistant-1",
+                message_content="one",
+                response_data=None,
+                agent_id="agent-id-1",
+            ),
+        ]
+        adapter = OpenAIChatCompletionAdapter(
+            agent_service, agent_registry, message_service
+        )
+        request = ChatCompletionRequest(
+            model="agent-one",
+            messages=[{"role": "user", "content": "hello"}],
+            n=2,
+        )
+        processed = SimpleNamespace(
+            message_content="one", response_data=None, agent_id="agent-id-1"
+        )
+
+        with patch(
+            "agent_lab.interface.api.openai.adapter.run_agent",
+            new=AsyncMock(side_effect=[processed, RuntimeError("boom")]),
+        ):
+            with pytest.raises(RuntimeError, match="boom"):
+                await adapter.create_chat_completion(request, "tenant")
+
+        assert [
+            call_args.args
+            for call_args in message_service.delete_message_by_id.call_args_list
+        ] == [("assistant-1", "tenant"), ("human-1", "tenant")]
+
+    @pytest.mark.asyncio
+    async def test_malformed_usage_metadata_returns_zero_usage(self):
+        agent_service = MagicMock()
+        agent_service.get_agent_by_name.return_value = SimpleNamespace(
+            id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
+        )
+        agent_registry = MagicMock()
+        agent_registry.get_agent.return_value = object()
+        message_service = MagicMock()
+        message_service.create_message.side_effect = [
+            SimpleNamespace(id="human-1"),
+            SimpleNamespace(
+                id="assistant-1",
+                message_content="ok",
+                response_data={
+                    "messages": [
+                        {
+                            "usage_metadata": {
+                                "input_tokens": None,
+                                "output_tokens": "bad",
+                            }
+                        }
+                    ]
+                },
+                agent_id="agent-id-1",
+            ),
+        ]
+        adapter = OpenAIChatCompletionAdapter(
+            agent_service, agent_registry, message_service
+        )
+        processed = SimpleNamespace(
+            message_content="ok",
+            response_data={
+                "messages": [
+                    {
+                        "usage_metadata": {
+                            "input_tokens": None,
+                            "output_tokens": "bad",
+                        }
+                    }
+                ]
+            },
+            agent_id="agent-id-1",
+        )
+        request = ChatCompletionRequest(
+            model="agent-one",
+            messages=[{"role": "user", "content": "hello"}],
+        )
+
+        with patch(
+            "agent_lab.interface.api.openai.adapter.run_agent",
+            new=AsyncMock(return_value=processed),
+        ):
+            result = await adapter.create_chat_completion(request, "tenant")
+
+        assert result.usage == {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+        }
+
+    @pytest.mark.asyncio
     async def test_unknown_agent_name_raises_not_found(self):
         agent_service = MagicMock()
         agent_service.get_agent_by_name.side_effect = AgentNotFoundError(
