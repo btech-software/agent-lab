@@ -8,7 +8,7 @@ class OpenAIModelsAdapter:
     """OpenAI Models adapter backed by the configured agents list.
 
     Each configured agent is exposed as an OpenAI model whose id is the agent
-    id, so clients can pass a discovered model directly as `model` to
+    name, so clients can pass a discovered model directly as `model` to
     `POST /v1/chat/completions`.
     """
 
@@ -19,7 +19,7 @@ class OpenAIModelsAdapter:
         return OpenAIModelList(
             data=[
                 OpenAIModel(
-                    id=agent.id,
+                    id=agent.agent_name,
                     created=_created_timestamp(agent.created_at),
                     owned_by="agent-lab",
                 )

@@ -3,6 +3,7 @@ import time
 from dataclasses import dataclass
 from typing import List
 
+from agent_lab.domain.repositories.agents import AgentNotFoundError
 from agent_lab.interface.api.messages.schema import MessageRequest
 from agent_lab.interface.api.openai.errors import OpenAIRequestError
 from agent_lab.interface.api.openai.schema import ChatCompletionRequest
@@ -109,6 +110,8 @@ class OpenAIChatCompletionAdapter:
     instead of importing the messages HTTP endpoint, while preserving its
     behaviour: persist the human message, run the agent, persist the assistant
     reply, and roll back the human message when execution fails.
+
+    The OpenAI `model` value is the target agent's `agent_name`.
     """
 
     def __init__(
@@ -129,10 +132,10 @@ class OpenAIChatCompletionAdapter:
         except ValueError as error:
             raise OpenAIRequestError(str(error), param="messages") from error
 
-        agent = self.agent_service.get_agent_by_id(request.model, schema)
+        agent = self._resolve_agent_by_name(request.model, schema)
         matching_agent = self.agent_registry.get_agent(agent.agent_type)
         message_request = MessageRequest(
-            agent_id=request.model,
+            agent_id=agent.id,
             message_role="human",
             message_content=prompt,
         )
@@ -180,6 +183,22 @@ class OpenAIChatCompletionAdapter:
             ],
             usage=_aggregate_usage(assistant_messages),
         )
+
+    def _resolve_agent_by_name(self, model_name: str, schema: str):
+        matches = [
+            agent
+            for agent in self.agent_service.get_agents(schema)
+            if agent.agent_name == model_name
+        ]
+        if not matches:
+            raise AgentNotFoundError(model_name)
+        if len(matches) > 1:
+            raise OpenAIRequestError(
+                f"Model '{model_name}' is ambiguous: multiple agents share that name.",
+                param="model",
+                code="model_not_unique",
+            )
+        return matches[0]
 
 
 def _aggregate_usage(assistant_messages) -> dict:

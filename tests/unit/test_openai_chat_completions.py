@@ -64,9 +64,11 @@ class TestOpenAIChatCompletionAdapter:
     @pytest.mark.asyncio
     async def test_posts_prompt_and_returns_assistant_content_with_usage(self):
         agent_service = MagicMock()
-        agent_service.get_agent_by_id.return_value = SimpleNamespace(
-            agent_type="test_echo"
-        )
+        agent_service.get_agents.return_value = [
+            SimpleNamespace(
+                id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
+            )
+        ]
         agent_registry = MagicMock()
         echo_agent = object()
         agent_registry.get_agent.return_value = echo_agent
@@ -86,19 +88,19 @@ class TestOpenAIChatCompletionAdapter:
                     }
                 ]
             },
-            agent_id="agent-1",
+            agent_id="agent-id-1",
         )
         message_service.create_message.side_effect = [human, assistant]
         processed = SimpleNamespace(
             message_content="echo: hello",
             response_data=assistant.response_data,
-            agent_id="agent-1",
+            agent_id="agent-id-1",
         )
         adapter = OpenAIChatCompletionAdapter(
             agent_service, agent_registry, message_service
         )
         request = ChatCompletionRequest(
-            model="agent-1",
+            model="agent-one",
             messages=[
                 {"role": "system", "content": "be brief"},
                 {"role": "user", "content": "first"},
@@ -113,24 +115,25 @@ class TestOpenAIChatCompletionAdapter:
         ) as run_agent:
             result = await adapter.create_chat_completion(request, "tenant")
 
-        agent_service.get_agent_by_id.assert_called_once_with("agent-1", "tenant")
+        agent_service.get_agents.assert_called_once_with("tenant")
         agent_registry.get_agent.assert_called_once_with("test_echo")
         human_call = message_service.create_message.call_args_list[0].kwargs
         assert human_call == {
             "message_role": "human",
             "message_content": "be brief\n\nhello",
-            "agent_id": "agent-1",
+            "agent_id": "agent-id-1",
             "attachment_id": None,
             "schema": "tenant",
         }
         run_agent.assert_awaited_once()
         run_message_request = run_agent.await_args.args[1]
+        assert run_message_request.agent_id == "agent-id-1"
         assert run_message_request.message_content == "be brief\n\nhello"
         assistant_call = message_service.create_message.call_args_list[1].kwargs
         assert assistant_call["message_role"] == "assistant"
         assert assistant_call["replies_to"] is human
         assert assistant_call["schema"] == "tenant"
-        assert result.model == "agent-1"
+        assert result.model == "agent-one"
         assert result.id == "chatcmpl-assistant-1"
         assert result.choices[0].content == "echo: hello"
         assert result.usage == {
@@ -146,9 +149,11 @@ class TestOpenAIChatCompletionAdapter:
     @pytest.mark.asyncio
     async def test_rolls_back_human_message_when_agent_run_fails(self):
         agent_service = MagicMock()
-        agent_service.get_agent_by_id.return_value = SimpleNamespace(
-            agent_type="test_echo"
-        )
+        agent_service.get_agents.return_value = [
+            SimpleNamespace(
+                id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
+            )
+        ]
         agent_registry = MagicMock()
         agent_registry.get_agent.return_value = object()
         message_service = MagicMock()
@@ -157,7 +162,7 @@ class TestOpenAIChatCompletionAdapter:
             agent_service, agent_registry, message_service
         )
         request = ChatCompletionRequest(
-            model="agent-1", messages=[{"role": "user", "content": "hello"}]
+            model="agent-one", messages=[{"role": "user", "content": "hello"}]
         )
 
         with patch(
@@ -184,14 +189,16 @@ class TestOpenAIChatCompletionAdapter:
             await adapter.create_chat_completion(request, "tenant")
 
         assert error.value.param == "messages"
-        adapter.agent_service.get_agent_by_id.assert_not_called()
+        adapter.agent_service.get_agents.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_n_runs_agent_once_per_choice(self):
         agent_service = MagicMock()
-        agent_service.get_agent_by_id.return_value = SimpleNamespace(
-            agent_type="test_echo"
-        )
+        agent_service.get_agents.return_value = [
+            SimpleNamespace(
+                id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
+            )
+        ]
         agent_registry = MagicMock()
         agent_registry.get_agent.return_value = object()
         message_service = MagicMock()
@@ -201,25 +208,25 @@ class TestOpenAIChatCompletionAdapter:
                 id="assistant-1",
                 message_content="one",
                 response_data=None,
-                agent_id="agent-1",
+                agent_id="agent-id-1",
             ),
             SimpleNamespace(
                 id="assistant-2",
                 message_content="two",
                 response_data=None,
-                agent_id="agent-1",
+                agent_id="agent-id-1",
             ),
         ]
         adapter = OpenAIChatCompletionAdapter(
             agent_service, agent_registry, message_service
         )
         request = ChatCompletionRequest(
-            model="agent-1",
+            model="agent-one",
             messages=[{"role": "user", "content": "hello"}],
             n=2,
         )
         processed = SimpleNamespace(
-            message_content="one", response_data=None, agent_id="agent-1"
+            message_content="one", response_data=None, agent_id="agent-id-1"
         )
 
         with patch(
@@ -231,6 +238,41 @@ class TestOpenAIChatCompletionAdapter:
         assert run_agent.await_count == 2
         assert [choice.index for choice in result.choices] == [0, 1]
         assert [choice.content for choice in result.choices] == ["one", "two"]
+
+    @pytest.mark.asyncio
+    async def test_unknown_agent_name_raises_not_found(self):
+        agent_service = MagicMock()
+        agent_service.get_agents.return_value = []
+        agent_registry = MagicMock()
+        adapter = OpenAIChatCompletionAdapter(
+            agent_service, agent_registry, MagicMock()
+        )
+        request = ChatCompletionRequest(
+            model="missing-agent", messages=[{"role": "user", "content": "hello"}]
+        )
+
+        with pytest.raises(AgentNotFoundError):
+            await adapter.create_chat_completion(request, "tenant")
+
+        agent_registry.get_agent.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_duplicate_agent_names_raise_ambiguous_model(self):
+        agent_service = MagicMock()
+        agent_service.get_agents.return_value = [
+            SimpleNamespace(id="agent-1", agent_name="dup", agent_type="test_echo"),
+            SimpleNamespace(id="agent-2", agent_name="dup", agent_type="test_echo"),
+        ]
+        adapter = OpenAIChatCompletionAdapter(agent_service, MagicMock(), MagicMock())
+        request = ChatCompletionRequest(
+            model="dup", messages=[{"role": "user", "content": "hello"}]
+        )
+
+        with pytest.raises(OpenAIRequestError) as error:
+            await adapter.create_chat_completion(request, "tenant")
+
+        assert error.value.param == "model"
+        assert error.value.code == "model_not_unique"
 
 
 class TestOpenAIChatCompletionsEndpoint:
@@ -363,6 +405,30 @@ class TestOpenAIChatCompletionsEndpoint:
         assert payload["error"]["param"] == "model"
 
     @pytest.mark.asyncio
+    async def test_ambiguous_model_returns_openai_error(self):
+        adapter = _adapter_mock(
+            side_effect=OpenAIRequestError(
+                "multiple agents share that name",
+                param="model",
+                code="model_not_unique",
+            )
+        )
+        response = await create_chat_completion(
+            _request(
+                {
+                    "model": "dup",
+                    "messages": [{"role": "user", "content": "hi"}],
+                }
+            ),
+            openai_chat_completion_adapter=adapter,
+            user=None,
+        )
+        assert response.status_code == 400
+        payload = json.loads(response.body)
+        assert payload["error"]["code"] == "model_not_unique"
+        assert payload["error"]["param"] == "model"
+
+    @pytest.mark.asyncio
     async def test_provider_error_is_openai_server_error(self):
         adapter = _adapter_mock(
             side_effect=LanguageModelProviderError("provider down", status_code=502)
@@ -406,7 +472,9 @@ class TestOpenAIModelsAdapter:
         created_at = datetime(2024, 1, 15, 10, 30, 0)
         agent_service = MagicMock()
         agent_service.get_agents.return_value = [
-            SimpleNamespace(id="agent-1", created_at=created_at)
+            SimpleNamespace(
+                id="agent-id-1", agent_name="agent-one", created_at=created_at
+            )
         ]
         adapter = OpenAIModelsAdapter(agent_service)
 
@@ -415,7 +483,7 @@ class TestOpenAIModelsAdapter:
         agent_service.get_agents.assert_called_once_with("tenant")
         assert result.object == "list"
         assert len(result.data) == 1
-        assert result.data[0].id == "agent-1"
+        assert result.data[0].id == "agent-one"
         assert result.data[0].object == "model"
         assert result.data[0].created == int(created_at.timestamp())
         assert result.data[0].owned_by == "agent-lab"
@@ -426,7 +494,7 @@ class TestOpenAIModelsEndpoint:
     async def test_lists_models_in_openai_schema(self):
         adapter = MagicMock()
         adapter.list_models.return_value = OpenAIModelList(
-            data=[OpenAIModel(id="agent-1", created=1700000000)]
+            data=[OpenAIModel(id="agent-one", created=1700000000)]
         )
 
         response = await list_models(
@@ -438,7 +506,7 @@ class TestOpenAIModelsEndpoint:
         payload = json.loads(response.body)
         assert payload["object"] == "list"
         parsed = [OpenAISDKModel.model_validate(item) for item in payload["data"]]
-        assert parsed[0].id == "agent-1"
+        assert parsed[0].id == "agent-one"
         assert parsed[0].object == "model"
         assert parsed[0].owned_by == "agent-lab"
         adapter.list_models.assert_called_once_with("user_1")

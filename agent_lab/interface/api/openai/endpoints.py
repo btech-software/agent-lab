@@ -34,8 +34,8 @@ bearer_scheme = HTTPBearer()
     description="""
     OpenAI-compatible models endpoint backed by configured Agent-Lab agents.
 
-    Each agent is returned as an OpenAI model object whose id is the agent id,
-    ready to be passed as `model` to `POST /v1/chat/completions`.
+    Each agent is returned as an OpenAI model object whose id is the agent
+    name, ready to be passed as `model` to `POST /v1/chat/completions`.
     """,
 )
 @inject
@@ -70,9 +70,9 @@ async def list_models(
     description="""
     OpenAI-compatible chat completions endpoint backed by an Agent-Lab agent.
 
-    The `model` field is the target agent ID. The latest user message (with any
-    system/developer instructions prepended) is posted to the agent through the
-    same persistence and execution flow as the messages API.
+    The `model` field is the target agent name. The latest user message (with
+    any system/developer instructions prepended) is posted to the agent through
+    the same persistence and execution flow as the messages API.
     """,
 )
 @inject

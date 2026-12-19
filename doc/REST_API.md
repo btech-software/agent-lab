@@ -89,7 +89,7 @@ against the [registry](DEV_GUIDE.md#register-the-agent-with-discoverable_agent).
 | POST | `/v1/chat/completions` | OpenAI Chat Completions adapter over an agent's post-message flow |
 
 `GET /v1/models` exposes each configured agent as an OpenAI model whose `id` is
-the agent ID. `model` in a chat completion request is that agent ID. The chat
+the agent name. `model` in a chat completion request is that agent name. The chat
 endpoint returns OpenAI `chat.completion` (or `chat.completion.chunk` SSE when
 `stream: true`) payloads and OpenAI-style error objects; standard request fields
 are accepted, while generation options stay with the agent and language-model
@@ -165,14 +165,14 @@ curl -s -X POST http://localhost:18000/messages/post \
       }' | jq
 ```
 
-**Chat completion via the OpenAI adapter** — use the agent ID as `model`:
+**Chat completion via the OpenAI adapter** — use the agent name as `model`:
 
 ```bash
 curl -s -X POST http://localhost:18000/v1/chat/completions \
   -H "Authorization: Bearer not-applicable" \
   -H "Content-Type: application/json" \
   -d '{
-        "model": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+        "model": "support-agent-1",
         "messages": [{"role": "user", "content": "Summarize the attached report."}]
       }' | jq
 ```
