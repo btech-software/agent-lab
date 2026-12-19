@@ -309,6 +309,8 @@ class TestAgentNotFoundError:
     def test_message(self):
         error = AgentNotFoundError("test-id")
         assert error.status_code == 404
+        assert "Agent" in error.detail
+        assert "test-id" in error.detail
 
 
 class TestAgentNameConflictError:

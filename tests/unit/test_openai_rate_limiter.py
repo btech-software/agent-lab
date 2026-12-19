@@ -34,6 +34,23 @@ def test_disabled_limiter_never_raises():
         limiter.check("tenant-a", "chat")
 
 
+def test_container_returns_shared_limiter_instance():
+    from agent_lab.core.container import Container
+
+    container = Container()
+    container.config.from_dict(
+        {
+            "broker": {"url": "memory://"},
+            "rate_limit": {"enabled": True, "storage_uri": "memory://"},
+        }
+    )
+
+    first = container.openai_rate_limiter()
+    second = container.openai_rate_limiter()
+
+    assert first is second
+
+
 def test_storage_failure_logs_and_fails_open(caplog):
     limiter = OpenAIRateLimiter(
         enabled=True, storage_uri="memory://", chat_limit="1/minute"

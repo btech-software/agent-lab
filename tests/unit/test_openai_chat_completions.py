@@ -630,18 +630,18 @@ class TestOpenAIChatCompletionsEndpoint:
         assert payload["error"]["param"] == "model"
 
     @pytest.mark.asyncio
-    async def test_ambiguous_model_returns_openai_error(self):
+    async def test_openai_request_error_returns_openai_error(self):
         adapter = _adapter_mock(
             side_effect=OpenAIRequestError(
-                "multiple agents share that name",
-                param="model",
-                code="model_not_unique",
+                "invalid prompt",
+                param="messages",
+                code="invalid_request",
             )
         )
         response = await create_chat_completion(
             _request(
                 {
-                    "model": "dup",
+                    "model": "agent-1",
                     "messages": [{"role": "user", "content": "hi"}],
                 }
             ),
@@ -651,8 +651,45 @@ class TestOpenAIChatCompletionsEndpoint:
         )
         assert response.status_code == 400
         payload = json.loads(response.body)
-        assert payload["error"]["code"] == "model_not_unique"
-        assert payload["error"]["param"] == "model"
+        assert payload["error"]["code"] == "invalid_request"
+        assert payload["error"]["param"] == "messages"
+
+    @pytest.mark.asyncio
+    async def test_streaming_response_closed_before_first_chunk_closes_payloads(self):
+        closed = False
+        payloads = []
+
+        class _ClosablePayloads:
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                if not payloads:
+                    raise StopAsyncIteration
+                return payloads.pop(0)
+
+            async def aclose(self):
+                nonlocal closed
+                closed = True
+
+        adapter = MagicMock()
+        adapter.open_chat_completion_stream = AsyncMock(
+            return_value=_ClosablePayloads()
+        )
+        response = await create_chat_completion(
+            _request(
+                {
+                    "model": "agent-1",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "stream": True,
+                }
+            ),
+            openai_chat_completion_adapter=adapter,
+            openai_rate_limiter=MagicMock(),
+            user=None,
+        )
+        await response.body_iterator.aclose()
+        assert closed is True
 
     @pytest.mark.parametrize(
         ("status_code", "expected_message"),

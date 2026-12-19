@@ -83,6 +83,39 @@ def test_invoke_workflow_uses_invoke_when_no_stream_context():
     agent.task_notification_service.publish_delta.assert_not_called()
 
 
+def test_invoke_workflow_forwards_chunks_from_all_graph_nodes():
+    class _MultiNodeWorkflow(_FakeWorkflow):
+        def __init__(self, events, state_values):
+            super().__init__([], state_values)
+            self.events = events
+
+        def stream(self, inputs, config, stream_mode=None):
+            self.stream_calls.append((inputs, config, stream_mode))
+            for chunk, metadata in self.events:
+                yield chunk, metadata
+
+    agent = _DummyAgent()
+    state_values = {"messages": [{"content": "final answer"}]}
+    workflow = _MultiNodeWorkflow(
+        [
+            (_chunk("plan "), {"langgraph_node": "planner"}),
+            (_chunk("final answer"), {"langgraph_node": "responder"}),
+        ],
+        state_values,
+    )
+    inputs = {"messages": [("user", "hi")]}
+    config = {"configurable": {"thread_id": "agent-1"}}
+
+    with bind_stream_id("stream-1"):
+        result = agent.invoke_workflow(workflow, inputs, config, "agent-1")
+
+    assert result == state_values
+    assert [
+        call.args
+        for call in agent.task_notification_service.publish_delta.call_args_list
+    ] == [("agent-1", "plan "), ("agent-1", "final answer")]
+
+
 def test_chunk_text_joins_text_blocks_and_ignores_others():
     agent = _DummyAgent()
 

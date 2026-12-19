@@ -23,6 +23,10 @@ from agent_lab.services.tasks import TaskNotificationService
 
 logger = logging.getLogger(__name__)
 
+STREAM_PUBSUB_CONCURRENCY = 16
+_MAX_DRAIN_MESSAGES = 1024
+_STREAM_PUBSUB_LIMITER = anyio.CapacityLimiter(STREAM_PUBSUB_CONCURRENCY)
+
 
 @dataclass(frozen=True)
 class ChatCompletionChoice:
@@ -61,55 +65,6 @@ class ChatCompletion:
             ],
             "usage": self.usage,
         }
-
-    def stream_payloads(self, include_usage: bool) -> List[dict]:
-        base = {
-            "id": self.id,
-            "object": "chat.completion.chunk",
-            "created": self.created,
-            "model": self.model,
-        }
-        payloads = [
-            {
-                **base,
-                "choices": [
-                    {
-                        "index": choice.index,
-                        "delta": {"role": "assistant", "content": ""},
-                        "logprobs": None,
-                        "finish_reason": None,
-                    }
-                    for choice in self.choices
-                ],
-            },
-            {
-                **base,
-                "choices": [
-                    {
-                        "index": choice.index,
-                        "delta": {"content": choice.content},
-                        "logprobs": None,
-                        "finish_reason": None,
-                    }
-                    for choice in self.choices
-                ],
-            },
-            {
-                **base,
-                "choices": [
-                    {
-                        "index": choice.index,
-                        "delta": {},
-                        "logprobs": None,
-                        "finish_reason": choice.finish_reason,
-                    }
-                    for choice in self.choices
-                ],
-            },
-        ]
-        if include_usage:
-            payloads.append({**base, "choices": [], "usage": self.usage})
-        return payloads
 
 
 class OpenAIChatCompletionAdapter:
@@ -214,10 +169,12 @@ class OpenAIChatCompletionAdapter:
         try:
             self.task_notification_service.subscribe()
         except Exception:
+            self._close_subscription()
             self._cleanup_messages(human_message, [], schema)
             raise
 
-        return self._stream_completion(
+        assistant_messages = []
+        inner = self._stream_completion(
             request=request,
             schema=schema,
             include_usage=include_usage,
@@ -225,7 +182,14 @@ class OpenAIChatCompletionAdapter:
             matching_agent=matching_agent,
             message_request=message_request,
             human_message=human_message,
+            assistant_messages=assistant_messages,
         )
+
+        def cleanup_abandoned_stream() -> None:
+            self._close_subscription()
+            self._cleanup_messages(human_message, assistant_messages, schema)
+
+        return _ManagedStreamIterator(inner, cleanup_abandoned_stream)
 
     async def _stream_completion(
         self,
@@ -237,10 +201,10 @@ class OpenAIChatCompletionAdapter:
         matching_agent,
         message_request: MessageRequest,
         human_message,
+        assistant_messages: list,
     ) -> AsyncIterator[dict]:
         completion_id = f"chatcmpl-{human_message.id}"
         created = int(time.time())
-        assistant_messages = []
         try:
             for index in range(request.n):
                 stream_id = f"{human_message.id}-{index}-{uuid4().hex}"
@@ -252,32 +216,40 @@ class OpenAIChatCompletionAdapter:
                 delta_seen = False
                 try:
                     while True:
-                        task_was_done = run_task.done()
-                        raw_message = await anyio.to_thread.run_sync(
-                            partial(
-                                self.task_notification_service.get_message,
-                                timeout=0.5,
-                            )
-                        )
-                        if raw_message is not None:
-                            data = _decode_pubsub_data(raw_message)
-                            if (
-                                data is not None
-                                and data.get("stream_id") == stream_id
-                                and data.get("agent_id") == agent.id
-                            ):
-                                delta = data.get("delta")
-                                if isinstance(delta, str) and delta:
+                        if run_task.done():
+                            for _ in range(_MAX_DRAIN_MESSAGES):
+                                raw_message = await self._get_stream_message(timeout=0)
+                                if raw_message is None:
+                                    break
+                                chunk = _delta_chunk_from_message(
+                                    raw_message,
+                                    stream_id=stream_id,
+                                    agent_id=agent.id,
+                                    completion_id=completion_id,
+                                    created=created,
+                                    model=request.model,
+                                    index=index,
+                                )
+                                if chunk is not None:
                                     delta_seen = True
-                                    yield _content_chunk(
-                                        completion_id,
-                                        created,
-                                        request.model,
-                                        index,
-                                        delta,
-                                    )
-                        if raw_message is None and task_was_done and run_task.done():
+                                    yield chunk
                             break
+                        raw_message = await self._get_stream_message(timeout=0.5)
+                        if raw_message is not None:
+                            chunk = _delta_chunk_from_message(
+                                raw_message,
+                                stream_id=stream_id,
+                                agent_id=agent.id,
+                                completion_id=completion_id,
+                                created=created,
+                                model=request.model,
+                                index=index,
+                            )
+                            if chunk is not None:
+                                delta_seen = True
+                                yield chunk
+                            if run_task.done():
+                                continue
                     processed_message = await run_task
                 finally:
                     if not run_task.done():
@@ -319,10 +291,22 @@ class OpenAIChatCompletionAdapter:
             self._cleanup_messages(human_message, assistant_messages, schema)
             raise
         finally:
-            try:
-                self.task_notification_service.close()
-            except Exception:
-                logger.exception("failed to close task notification subscription")
+            self._close_subscription()
+
+    async def _get_stream_message(self, timeout: float):
+        return await anyio.to_thread.run_sync(
+            partial(
+                self.task_notification_service.get_message,
+                timeout=timeout,
+            ),
+            limiter=_STREAM_PUBSUB_LIMITER,
+        )
+
+    def _close_subscription(self) -> None:
+        try:
+            self.task_notification_service.close()
+        except Exception:
+            logger.exception("failed to close task notification subscription")
 
     def _cleanup_messages(self, human_message, assistant_messages, schema: str) -> None:
         for message in assistant_messages:
@@ -337,6 +321,41 @@ class OpenAIChatCompletionAdapter:
 
     def _resolve_agent_by_name(self, model_name: str, schema: str):
         return self.agent_service.get_agent_by_name(model_name, schema)
+
+
+class _ManagedStreamIterator:
+    """Owns stream resources even when iteration never starts."""
+
+    def __init__(self, inner: AsyncIterator[dict], cleanup_abandoned) -> None:
+        self._inner = inner
+        self._cleanup_abandoned = cleanup_abandoned
+        self._started = False
+        self._closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        self._started = True
+        try:
+            return await self._inner.__anext__()
+        except StopAsyncIteration:
+            await self.aclose()
+            raise
+        except BaseException:
+            await self.aclose()
+            raise
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if not self._started:
+            self._cleanup_abandoned()
+            return
+        aclose = getattr(self._inner, "aclose", None)
+        if aclose is not None:
+            await aclose()
 
 
 async def _run_agent_with_stream(agent, message_request, schema: str, stream_id: str):
@@ -363,6 +382,29 @@ def _decode_pubsub_data(message) -> Optional[dict]:
     if not isinstance(data, dict):
         return None
     return data
+
+
+def _delta_chunk_from_message(
+    raw_message,
+    *,
+    stream_id: str,
+    agent_id: str,
+    completion_id: str,
+    created: int,
+    model: str,
+    index: int,
+) -> Optional[dict]:
+    data = _decode_pubsub_data(raw_message)
+    if (
+        data is None
+        or data.get("stream_id") != stream_id
+        or data.get("agent_id") != agent_id
+    ):
+        return None
+    delta = data.get("delta")
+    if not isinstance(delta, str) or not delta:
+        return None
+    return _content_chunk(completion_id, created, model, index, delta)
 
 
 def _content_chunk(

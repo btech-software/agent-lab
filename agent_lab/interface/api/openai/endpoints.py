@@ -168,7 +168,37 @@ def _validation_error_response(error: ValidationError) -> JSONResponse:
     return openai_error_response(400, message, param=param, code=code)
 
 
-async def _sse_events(payloads: AsyncIterator[dict]) -> AsyncIterator[str]:
-    async for payload in payloads:
-        yield f"data: {json.dumps(payload, separators=(',', ':'))}\n\n"
-    yield "data: [DONE]\n\n"
+class _SSEEventStream:
+    def __init__(self, payloads: AsyncIterator[dict]) -> None:
+        self._payload_iterator = payloads.__aiter__()
+        self._done = False
+        self._closed = False
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self) -> str:
+        if self._done:
+            raise StopAsyncIteration
+        try:
+            payload = await self._payload_iterator.__anext__()
+        except StopAsyncIteration:
+            self._done = True
+            await self.aclose()
+            return "data: [DONE]\n\n"
+        except BaseException:
+            await self.aclose()
+            raise
+        return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n"
+
+    async def aclose(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        aclose = getattr(self._payload_iterator, "aclose", None)
+        if aclose is not None:
+            await aclose()
+
+
+def _sse_events(payloads: AsyncIterator[dict]) -> AsyncIterator[str]:
+    return _SSEEventStream(payloads)

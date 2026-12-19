@@ -1,9 +1,11 @@
 import asyncio
 import json
 import queue
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import anyio
 import pytest
 
 from agent_lab.interface.api.openai.adapter import OpenAIChatCompletionAdapter
@@ -433,3 +435,147 @@ async def test_stream_cancellation_closes_subscription_and_rolls_back():
     assert cancelled is True
     assert task_service.closed is True
     message_service.delete_message_by_id.assert_called_once_with("human-1", "tenant")
+
+
+@pytest.mark.asyncio
+async def test_stream_subscribe_failure_closes_pubsub_and_rolls_back_human():
+    task_service = _FakeTaskNotificationService()
+    aborting = False
+
+    def fail_subscribe():
+        nonlocal aborting
+        aborting = True
+        raise RuntimeError("subscribe failed")
+
+    task_service.subscribe = fail_subscribe
+    adapter = _make_adapter(task_service)
+    request = ChatCompletionRequest(
+        model="agent-one", messages=[{"role": "user", "content": "hello"}]
+    )
+
+    with pytest.raises(RuntimeError, match="subscribe failed"):
+        await adapter.open_chat_completion_stream(request, "tenant", False)
+
+    assert aborting is True
+    assert task_service.close_calls == 1
+    adapter.message_service.delete_message_by_id.assert_called_once_with(
+        "human-1", "tenant"
+    )
+
+
+@pytest.mark.asyncio
+async def test_stream_closed_before_first_chunk_closes_subscription_and_rolls_back():
+    task_service = _FakeTaskNotificationService()
+    adapter = _make_adapter(task_service)
+    request = ChatCompletionRequest(
+        model="agent-one", messages=[{"role": "user", "content": "hello"}]
+    )
+
+    iterator = await adapter.open_chat_completion_stream(request, "tenant", False)
+    await iterator.aclose()
+
+    assert task_service.close_calls == 1
+    adapter.message_service.delete_message_by_id.assert_called_once_with(
+        "human-1", "tenant"
+    )
+
+
+@pytest.mark.asyncio
+async def test_stream_terminates_when_busy_channel_flooded_by_other_stream():
+    class _BusyChannelTaskService(_FakeTaskNotificationService):
+        def get_message(self, timeout=0.5):
+            self.get_message_timeouts.append(timeout)
+            if timeout == 0:
+                try:
+                    return self.messages.get_nowait()
+                except queue.Empty:
+                    return None
+            return {
+                "type": "message",
+                "channel": "task_updates",
+                "data": json.dumps(
+                    {
+                        "agent_id": "other-agent",
+                        "status": "in_progress",
+                        "delta": "noise",
+                        "stream_id": "other-stream",
+                    }
+                ).encode(),
+            }
+
+    task_service = _BusyChannelTaskService()
+    adapter = _make_adapter(task_service)
+    request = ChatCompletionRequest(
+        model="agent-one", messages=[{"role": "user", "content": "hello"}]
+    )
+
+    async def fake_run_agent(agent, message_request, schema):
+        return SimpleNamespace(
+            message_content="final answer",
+            response_data=_usage_response(),
+            agent_id="agent-id-1",
+        )
+
+    with patch(
+        "agent_lab.interface.api.openai.adapter.run_agent",
+        new=AsyncMock(side_effect=fake_run_agent),
+    ):
+        iterator = await adapter.open_chat_completion_stream(request, "tenant", False)
+        payloads = await asyncio.wait_for(_collect(iterator), timeout=2)
+
+    assert 0 in task_service.get_message_timeouts
+    assert _content_deltas(payloads) == ["final answer"]
+    finish = [payload for payload in payloads if payload.get("choices")]
+    assert finish[-1]["choices"][0]["finish_reason"] == "stop"
+    assert task_service.closed is True
+
+
+@pytest.mark.asyncio
+async def test_stream_pubsub_polling_uses_dedicated_limiter():
+    default_limiter = anyio.to_thread.current_default_thread_limiter()
+
+    class _BlockingTaskService(_FakeTaskNotificationService):
+        def __init__(self):
+            super().__init__()
+            self.entered = threading.Event()
+            self.release = threading.Event()
+
+        def get_message(self, timeout=0.5):
+            self.entered.set()
+            self.release.wait(timeout=2)
+            return None
+
+    task_service = _BlockingTaskService()
+    adapter = _make_adapter(task_service)
+    request = ChatCompletionRequest(
+        model="agent-one", messages=[{"role": "user", "content": "hello"}]
+    )
+
+    async def fake_run_agent(agent, message_request, schema):
+        return SimpleNamespace(
+            message_content="final answer",
+            response_data=_usage_response(),
+            agent_id="agent-id-1",
+        )
+
+    with patch(
+        "agent_lab.interface.api.openai.adapter.run_agent",
+        new=AsyncMock(side_effect=fake_run_agent),
+    ):
+        consumer = asyncio.create_task(
+            _collect(
+                await adapter.open_chat_completion_stream(request, "tenant", False)
+            )
+        )
+        try:
+            for _ in range(200):
+                if task_service.entered.is_set():
+                    break
+                await asyncio.sleep(0.005)
+            assert task_service.entered.is_set()
+            assert default_limiter.borrowed_tokens == 0
+        finally:
+            task_service.release.set()
+        await asyncio.wait_for(consumer, timeout=2)
+
+    assert task_service.closed is True
