@@ -129,7 +129,7 @@ async def create_chat_completion(
     except HTTPException as error:
         return openai_http_error_response(error, chat_request.model)
     except Exception:
-        logger.exception("chat completion failed for model %s", chat_request.model)
+        logger.exception("chat completion failed for model %r", chat_request.model)
         return openai_error_response(
             500,
             "Internal server error.",

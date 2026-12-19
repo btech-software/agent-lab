@@ -1,4 +1,5 @@
 import json
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -476,26 +477,42 @@ class TestOpenAIChatCompletionsEndpoint:
         assert payload["error"]["code"] == "model_not_unique"
         assert payload["error"]["param"] == "model"
 
+    @pytest.mark.parametrize(
+        ("status_code", "expected_message"),
+        [
+            (500, "Internal server error."),
+            (502, "Upstream language model provider error."),
+            (504, "Upstream language model provider error."),
+        ],
+    )
     @pytest.mark.asyncio
-    async def test_provider_error_is_openai_server_error(self):
+    async def test_provider_error_hides_provider_detail(
+        self, caplog, status_code, expected_message
+    ):
         adapter = _adapter_mock(
-            side_effect=LanguageModelProviderError("provider down", status_code=502)
+            side_effect=LanguageModelProviderError(
+                "secret upstream detail", status_code=status_code
+            )
         )
-        response = await create_chat_completion(
-            _request(
-                {
-                    "model": "agent-1",
-                    "messages": [{"role": "user", "content": "hi"}],
-                }
-            ),
-            openai_chat_completion_adapter=adapter,
-            openai_rate_limiter=MagicMock(),
-            user=None,
-        )
-        assert response.status_code == 502
+        with caplog.at_level(logging.WARNING):
+            response = await create_chat_completion(
+                _request(
+                    {
+                        "model": "agent-1",
+                        "messages": [{"role": "user", "content": "hi"}],
+                    }
+                ),
+                openai_chat_completion_adapter=adapter,
+                openai_rate_limiter=MagicMock(),
+                user=None,
+            )
+        assert response.status_code == status_code
         payload = json.loads(response.body)
         assert payload["error"]["type"] == "server_error"
-        assert "provider down" in payload["error"]["message"]
+        assert payload["error"]["code"] == "server_error"
+        assert payload["error"]["message"] == expected_message
+        assert "secret upstream detail" not in payload["error"]["message"]
+        assert "secret upstream detail" in caplog.text
 
     @pytest.mark.asyncio
     async def test_schema_limit_violation_returns_openai_400(self):

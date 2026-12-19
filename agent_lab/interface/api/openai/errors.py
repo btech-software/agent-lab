@@ -1,9 +1,12 @@
+import logging
 from typing import Optional
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
 from agent_lab.domain.repositories.agents import AgentNotFoundError
+
+logger = logging.getLogger(__name__)
 
 
 class OpenAIRequestError(Exception):
@@ -57,9 +60,17 @@ def openai_http_error_response(
     status_code = exc.status_code
     message = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
     if status_code >= 500:
+        logger.warning(
+            "OpenAI HTTP error %s for model %r: %s", status_code, model, message
+        )
+        client_message = (
+            "Internal server error."
+            if status_code == 500
+            else "Upstream language model provider error."
+        )
         return openai_error_response(
             status_code,
-            message,
+            client_message,
             error_type="server_error",
             code="server_error",
         )
