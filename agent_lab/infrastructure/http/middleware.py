@@ -112,14 +112,19 @@ class MaxBodySizeMiddleware:
 
     @staticmethod
     async def _reject(limit, scope, receive, send):
-        response = JSONResponse(
-            {
-                "detail": (
-                    f"Request body exceeds the maximum allowed size of {limit} bytes"
-                )
-            },
-            status_code=413,
-        )
+        message = f"Request body exceeds the maximum allowed size of {limit} bytes"
+        if scope.get("path", "").startswith("/v1/"):
+            payload = {
+                "error": {
+                    "message": message,
+                    "type": "invalid_request_error",
+                    "param": None,
+                    "code": "request_too_large",
+                }
+            }
+        else:
+            payload = {"detail": message}
+        response = JSONResponse(payload, status_code=413)
         await response(scope, receive, send)
 
 

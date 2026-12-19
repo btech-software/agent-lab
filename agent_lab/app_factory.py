@@ -251,6 +251,7 @@ def _anonymous_user() -> None:
 
 DEFAULT_MAX_BODY_BYTES = 1 * 1024 * 1024
 UPLOAD_MAX_BODY_BYTES = 11 * 1024 * 1024
+OPENAI_CHAT_MAX_BODY_BYTES = 256 * 1024
 
 # The MCP OAuth proxy is mounted at /mcp, so its authorize/token/register
 # routes are served (and advertised in the metadata) under /mcp/.
@@ -411,7 +412,10 @@ def setup_middleware(container: Container, application: FastAPI):
     application.add_middleware(
         MaxBodySizeMiddleware,
         default_max_bytes=DEFAULT_MAX_BODY_BYTES,
-        path_limits={"/attachments/upload": UPLOAD_MAX_BODY_BYTES},
+        path_limits={
+            "/attachments/upload": UPLOAD_MAX_BODY_BYTES,
+            "/v1/chat/completions": OPENAI_CHAT_MAX_BODY_BYTES,
+        },
     )
     rate_limit = config.get("rate_limit") or {}
     if rate_limit.get("enabled", True):

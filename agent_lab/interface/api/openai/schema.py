@@ -1,6 +1,12 @@
 from typing import List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+MAX_CHOICES = 16
+MAX_MESSAGES = 100
+MAX_MESSAGE_CHARS = 32_000
+MAX_TOTAL_CHARS = 100_000
+MAX_MODEL_NAME_LENGTH = 255
 
 
 class ChatContentPart(BaseModel):
@@ -9,7 +15,7 @@ class ChatContentPart(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     type: str
-    text: Optional[str] = None
+    text: Optional[str] = Field(default=None, max_length=MAX_MESSAGE_CHARS)
 
 
 class ChatMessage(BaseModel):
@@ -25,6 +31,15 @@ class ChatMessage(BaseModel):
     function_call: Optional[dict] = None
     refusal: Optional[str] = None
     audio: Optional[dict] = None
+
+    @model_validator(mode="after")
+    def validate_content_length(self):
+        text = self.text_content()
+        if text is not None and len(text) > MAX_MESSAGE_CHARS:
+            raise ValueError(
+                f"message content exceeds the maximum of {MAX_MESSAGE_CHARS} characters"
+            )
+        return self
 
     def text_content(self) -> Optional[str]:
         if isinstance(self.content, str):
@@ -68,11 +83,24 @@ class ChatCompletionRequest(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    model: str = Field(min_length=1)
-    messages: List[ChatMessage] = Field(min_length=1)
+    model: str = Field(
+        min_length=1,
+        max_length=MAX_MODEL_NAME_LENGTH,
+        pattern=r"^[a-zA-Z0-9_-]+$",
+    )
+    messages: List[ChatMessage] = Field(min_length=1, max_length=MAX_MESSAGES)
     stream: bool = False
     stream_options: Optional[StreamOptions] = None
-    n: int = Field(default=1, ge=1)
+    n: int = Field(default=1, ge=1, le=MAX_CHOICES)
+
+    @model_validator(mode="after")
+    def validate_total_text_length(self):
+        total = sum(len(message.text_content() or "") for message in self.messages)
+        if total > MAX_TOTAL_CHARS:
+            raise ValueError(
+                f"total message text exceeds the maximum of {MAX_TOTAL_CHARS} characters"
+            )
+        return self
 
     def prompt_content(self) -> str:
         """Extract the text handed to the agent's post-message flow.

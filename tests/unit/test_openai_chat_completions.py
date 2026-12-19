@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
+from pydantic import ValidationError
 from starlette.requests import Request
 
 from agent_lab.domain.exceptions.base import LanguageModelProviderError
@@ -11,7 +12,14 @@ from agent_lab.domain.repositories.agents import AgentNotFoundError
 from agent_lab.interface.api.openai.adapter import OpenAIChatCompletionAdapter
 from agent_lab.interface.api.openai.endpoints import create_chat_completion
 from agent_lab.interface.api.openai.errors import OpenAIRequestError
-from agent_lab.interface.api.openai.schema import ChatCompletionRequest
+from agent_lab.interface.api.openai.schema import (
+    MAX_CHOICES,
+    MAX_MESSAGE_CHARS,
+    MAX_MESSAGES,
+    MAX_MODEL_NAME_LENGTH,
+    MAX_TOTAL_CHARS,
+    ChatCompletionRequest,
+)
 
 
 def _request(payload, raw_body=None):
@@ -242,6 +250,70 @@ class TestOpenAIChatCompletionAdapter:
         agent_registry.get_agent.assert_not_called()
 
 
+class TestChatCompletionRequestLimits:
+    def test_n_out_of_range_rejected(self):
+        with pytest.raises(ValidationError):
+            ChatCompletionRequest(
+                model="agent-one",
+                messages=[{"role": "user", "content": "x"}],
+                n=MAX_CHOICES + 1,
+            )
+        with pytest.raises(ValidationError):
+            ChatCompletionRequest(
+                model="agent-one",
+                messages=[{"role": "user", "content": "x"}],
+                n=0,
+            )
+
+    def test_model_name_limit_and_pattern(self):
+        with pytest.raises(ValidationError):
+            ChatCompletionRequest(
+                model="agent one",
+                messages=[{"role": "user", "content": "x"}],
+            )
+        with pytest.raises(ValidationError):
+            ChatCompletionRequest(
+                model="a" * (MAX_MODEL_NAME_LENGTH + 1),
+                messages=[{"role": "user", "content": "x"}],
+            )
+        ChatCompletionRequest(
+            model="a" * MAX_MODEL_NAME_LENGTH,
+            messages=[{"role": "user", "content": "x"}],
+        )
+
+    def test_messages_limit(self):
+        messages = [{"role": "user", "content": "x"}] * (MAX_MESSAGES + 1)
+        with pytest.raises(ValidationError):
+            ChatCompletionRequest(model="agent-one", messages=messages)
+
+    def test_message_text_too_large_limit(self):
+        with pytest.raises(ValidationError):
+            ChatCompletionRequest(
+                model="agent-one",
+                messages=[{"role": "user", "content": "x" * (MAX_MESSAGE_CHARS + 1)}],
+            )
+
+    def test_total_chars_limit(self):
+        messages = [
+            {"role": "user", "content": "x" * MAX_MESSAGE_CHARS}
+            for _ in range(MAX_TOTAL_CHARS // MAX_MESSAGE_CHARS + 1)
+        ]
+        with pytest.raises(ValidationError):
+            ChatCompletionRequest(model="agent-one", messages=messages)
+
+    def test_prompt_content_uses_system_and_latest_user_only(self):
+        request = ChatCompletionRequest(
+            model="agent-one",
+            messages=[
+                {"role": "system", "content": "be brief"},
+                {"role": "user", "content": "first"},
+                {"role": "assistant", "content": "old"},
+                {"role": "user", "content": "latest"},
+            ],
+        )
+        assert request.prompt_content() == "be brief\n\nlatest"
+
+
 class TestOpenAIChatCompletionsEndpoint:
     @pytest.mark.asyncio
     async def test_non_streaming_response_matches_openai_schema(self):
@@ -414,6 +486,27 @@ class TestOpenAIChatCompletionsEndpoint:
         payload = json.loads(response.body)
         assert payload["error"]["type"] == "server_error"
         assert "provider down" in payload["error"]["message"]
+
+    @pytest.mark.asyncio
+    async def test_schema_limit_violation_returns_openai_400(self):
+        adapter = _adapter_mock()
+        response = await create_chat_completion(
+            _request(
+                {
+                    "model": "agent-one",
+                    "messages": [{"role": "user", "content": "x"}],
+                    "n": MAX_CHOICES + 1,
+                }
+            ),
+            openai_chat_completion_adapter=adapter,
+            user=None,
+        )
+        assert response.status_code == 400
+        payload = json.loads(response.body)
+        assert payload["error"]["type"] == "invalid_request_error"
+        assert payload["error"]["code"] == "invalid_value"
+        assert payload["error"]["param"] == "n"
+        adapter.create_chat_completion.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_unexpected_error_is_openai_500(self):
