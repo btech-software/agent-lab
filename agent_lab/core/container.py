@@ -23,6 +23,7 @@ from agent_lab.infrastructure.metrics.tracing_backends import (
     LangWatchTracingBackend,
 )
 from agent_lab.interface.api.openai.adapter import OpenAIChatCompletionAdapter
+from agent_lab.interface.api.openai.models_adapter import OpenAIModelsAdapter
 from agent_lab.interface.mcp.prompt_registry import PromptRegistry
 from agent_lab.interface.mcp.user_prompt_resolver import UserPromptResolver
 from agent_lab.services.agent_settings import AgentSettingService
@@ -186,6 +187,11 @@ class Container(containers.DeclarativeContainer):
         agent_service=agent_service,
         agent_registry=agent_registry,
         message_service=message_service,
+    )
+
+    openai_models_adapter = providers.Factory(
+        OpenAIModelsAdapter,
+        agent_service=agent_service,
     )
 
     user_prompt_resolver = providers.Singleton(

@@ -40,6 +40,18 @@ class ChatMessage(BaseModel):
         return None
 
 
+class OpenAIModel(BaseModel):
+    id: str
+    object: Literal["model"] = "model"
+    created: int
+    owned_by: str = "agent-lab"
+
+
+class OpenAIModelList(BaseModel):
+    object: Literal["list"] = "list"
+    data: List[OpenAIModel]
+
+
 class StreamOptions(BaseModel):
     model_config = ConfigDict(extra="allow")
 

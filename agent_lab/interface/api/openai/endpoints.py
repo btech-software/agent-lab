@@ -18,11 +18,48 @@ from agent_lab.interface.api.openai.errors import (
     openai_error_response,
     openai_http_error_response,
 )
+from agent_lab.interface.api.openai.models_adapter import OpenAIModelsAdapter
 from agent_lab.interface.api.openai.schema import ChatCompletionRequest
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 bearer_scheme = HTTPBearer()
+
+
+@router.get(
+    "/models",
+    dependencies=[Depends(bearer_scheme)],
+    operation_id="list_openai_models",
+    summary="List available models",
+    description="""
+    OpenAI-compatible models endpoint backed by configured Agent-Lab agents.
+
+    Each agent is returned as an OpenAI model object whose id is the agent id,
+    ready to be passed as `model` to `POST /v1/chat/completions`.
+    """,
+)
+@inject
+async def list_models(
+    openai_models_adapter: Annotated[
+        OpenAIModelsAdapter,
+        Depends(Provide[Container.openai_models_adapter]),
+    ],
+    user: Annotated[User, Depends(get_user)],
+):
+    schema = get_schema(user.id if user is not None else None)
+    try:
+        models = openai_models_adapter.list_models(schema)
+    except HTTPException as error:
+        return openai_http_error_response(error)
+    except Exception:
+        logger.exception("model listing failed")
+        return openai_error_response(
+            500,
+            "Internal server error.",
+            error_type="server_error",
+            code="internal_error",
+        )
+    return JSONResponse(models.model_dump())
 
 
 @router.post(

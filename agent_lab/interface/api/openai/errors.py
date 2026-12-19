@@ -43,8 +43,10 @@ def openai_error_response(
     )
 
 
-def openai_http_error_response(exc: HTTPException, model: str) -> JSONResponse:
-    if isinstance(exc, AgentNotFoundError):
+def openai_http_error_response(
+    exc: HTTPException, model: Optional[str] = None
+) -> JSONResponse:
+    if isinstance(exc, AgentNotFoundError) and model is not None:
         return openai_error_response(
             404,
             f"The model `{model}` does not exist or you do not have access to it.",

@@ -85,12 +85,15 @@ against the [registry](DEV_GUIDE.md#register-the-agent-with-discoverable_agent).
 
 | Method | Endpoint | Description |
 |---|---|---|
+| GET | `/v1/models` | List configured agents as OpenAI model objects |
 | POST | `/v1/chat/completions` | OpenAI Chat Completions adapter over an agent's post-message flow |
 
-`model` is the target agent ID. The endpoint returns OpenAI `chat.completion`
-(or `chat.completion.chunk` SSE when `stream: true`) payloads and OpenAI-style
-error objects; standard request fields are accepted, while generation options
-stay with the agent and language-model configuration.
+`GET /v1/models` exposes each configured agent as an OpenAI model whose `id` is
+the agent ID. `model` in a chat completion request is that agent ID. The chat
+endpoint returns OpenAI `chat.completion` (or `chat.completion.chunk` SSE when
+`stream: true`) payloads and OpenAI-style error objects; standard request fields
+are accepted, while generation options stay with the agent and language-model
+configuration.
 
 ### Language models
 
