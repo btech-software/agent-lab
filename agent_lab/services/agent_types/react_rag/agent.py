@@ -97,7 +97,7 @@ class ReactRagAgent(AgentBase):
         inputs = self.get_input_params(message_request, schema)
         self.logger.info(f"Agent[{agent_id}] -> Input -> {inputs}")
 
-        workflow_result = workflow.invoke(inputs, config)
+        workflow_result = self.invoke_workflow(workflow, inputs, config, agent_id)
         self.logger.info(f"Agent[{agent_id}] -> Result -> {workflow_result}")
         response_content, response_data = self.format_response(workflow_result)
 
