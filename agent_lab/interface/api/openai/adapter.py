@@ -3,7 +3,6 @@ import time
 from dataclasses import dataclass
 from typing import List
 
-from agent_lab.domain.repositories.agents import AgentNotFoundError
 from agent_lab.interface.api.messages.schema import MessageRequest
 from agent_lab.interface.api.openai.errors import OpenAIRequestError
 from agent_lab.interface.api.openai.schema import ChatCompletionRequest
@@ -185,20 +184,7 @@ class OpenAIChatCompletionAdapter:
         )
 
     def _resolve_agent_by_name(self, model_name: str, schema: str):
-        matches = [
-            agent
-            for agent in self.agent_service.get_agents(schema)
-            if agent.agent_name == model_name
-        ]
-        if not matches:
-            raise AgentNotFoundError(model_name)
-        if len(matches) > 1:
-            raise OpenAIRequestError(
-                f"Model '{model_name}' is ambiguous: multiple agents share that name.",
-                param="model",
-                code="model_not_unique",
-            )
-        return matches[0]
+        return self.agent_service.get_agent_by_name(model_name, schema)
 
 
 def _aggregate_usage(assistant_messages) -> dict:

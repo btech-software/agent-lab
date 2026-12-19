@@ -48,6 +48,16 @@ class TestAgentService:
         assert result == agent
         repo.get_by_id.assert_called_once_with("agent-1", "test")
 
+    def test_get_agent_by_name(self, agent_service):
+        service, repo, _, _ = agent_service
+        agent = MagicMock(spec=Agent)
+        repo.get_by_name.return_value = agent
+
+        result = service.get_agent_by_name("name", "schema")
+
+        assert result is agent
+        repo.get_by_name.assert_called_once_with("name", "schema")
+
     def test_create_agent(self, agent_service):
         service, repo, _, lm_service = agent_service
         lm = MagicMock(spec=LanguageModel)

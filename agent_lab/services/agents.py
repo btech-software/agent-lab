@@ -26,6 +26,9 @@ class AgentService:
     def get_agent_by_id(self, agent_id: str, schema: str) -> Agent:
         return self.agent_repository.get_by_id(agent_id, schema)
 
+    def get_agent_by_name(self, agent_name: str, schema: str) -> Agent:
+        return self.agent_repository.get_by_name(agent_name, schema)
+
     def create_agent(
         self,
         agent_name: str,

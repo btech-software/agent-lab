@@ -1,6 +1,7 @@
 from datetime import datetime
 from uuid import uuid4
 
+from sqlalchemy.exc import IntegrityError
 from typing_extensions import Iterator, Optional
 
 from agent_lab.domain.exceptions.base import ConflictError, NotFoundError
@@ -30,6 +31,17 @@ class AgentRepository:
                 raise AgentNotFoundError(agent_id)
             return agent
 
+    def get_by_name(self, agent_name: str, schema: str) -> Agent:
+        with self.db.session(schema_name=schema) as session:
+            agent = (
+                session.query(Agent)
+                .filter(Agent.agent_name == agent_name, Agent.is_active)
+                .first()
+            )
+            if not agent:
+                raise AgentNotFoundError(agent_name)
+            return agent
+
     def exists_by_name(
         self, agent_name: str, schema: str, exclude_agent_id: Optional[str] = None
     ) -> bool:
@@ -56,7 +68,11 @@ class AgentRepository:
                 language_model_id=language_model_id,
             )
             session.add(agent)
-            session.commit()
+            try:
+                session.commit()
+            except IntegrityError as error:
+                session.rollback()
+                raise AgentNameConflictError(agent_name) from error
             session.refresh(agent)
             return agent
 
@@ -81,7 +97,11 @@ class AgentRepository:
             entity.language_model_id = language_model_id
             if agent_summary is not None:
                 entity.agent_summary = agent_summary
-            session.commit()
+            try:
+                session.commit()
+            except IntegrityError as error:
+                session.rollback()
+                raise AgentNameConflictError(agent_name) from error
             session.refresh(entity)
             return entity
 

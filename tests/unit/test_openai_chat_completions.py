@@ -53,11 +53,9 @@ class TestOpenAIChatCompletionAdapter:
     @pytest.mark.asyncio
     async def test_posts_prompt_and_returns_assistant_content_with_usage(self):
         agent_service = MagicMock()
-        agent_service.get_agents.return_value = [
-            SimpleNamespace(
-                id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
-            )
-        ]
+        agent_service.get_agent_by_name.return_value = SimpleNamespace(
+            id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
+        )
         agent_registry = MagicMock()
         echo_agent = object()
         agent_registry.get_agent.return_value = echo_agent
@@ -104,7 +102,7 @@ class TestOpenAIChatCompletionAdapter:
         ) as run_agent:
             result = await adapter.create_chat_completion(request, "tenant")
 
-        agent_service.get_agents.assert_called_once_with("tenant")
+        agent_service.get_agent_by_name.assert_called_once_with("agent-one", "tenant")
         agent_registry.get_agent.assert_called_once_with("test_echo")
         human_call = message_service.create_message.call_args_list[0].kwargs
         assert human_call == {
@@ -138,11 +136,9 @@ class TestOpenAIChatCompletionAdapter:
     @pytest.mark.asyncio
     async def test_rolls_back_human_message_when_agent_run_fails(self):
         agent_service = MagicMock()
-        agent_service.get_agents.return_value = [
-            SimpleNamespace(
-                id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
-            )
-        ]
+        agent_service.get_agent_by_name.return_value = SimpleNamespace(
+            id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
+        )
         agent_registry = MagicMock()
         agent_registry.get_agent.return_value = object()
         message_service = MagicMock()
@@ -178,16 +174,14 @@ class TestOpenAIChatCompletionAdapter:
             await adapter.create_chat_completion(request, "tenant")
 
         assert error.value.param == "messages"
-        adapter.agent_service.get_agents.assert_not_called()
+        adapter.agent_service.get_agent_by_name.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_n_runs_agent_once_per_choice(self):
         agent_service = MagicMock()
-        agent_service.get_agents.return_value = [
-            SimpleNamespace(
-                id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
-            )
-        ]
+        agent_service.get_agent_by_name.return_value = SimpleNamespace(
+            id="agent-id-1", agent_name="agent-one", agent_type="test_echo"
+        )
         agent_registry = MagicMock()
         agent_registry.get_agent.return_value = object()
         message_service = MagicMock()
@@ -231,7 +225,9 @@ class TestOpenAIChatCompletionAdapter:
     @pytest.mark.asyncio
     async def test_unknown_agent_name_raises_not_found(self):
         agent_service = MagicMock()
-        agent_service.get_agents.return_value = []
+        agent_service.get_agent_by_name.side_effect = AgentNotFoundError(
+            "missing-agent"
+        )
         agent_registry = MagicMock()
         adapter = OpenAIChatCompletionAdapter(
             agent_service, agent_registry, MagicMock()
@@ -244,24 +240,6 @@ class TestOpenAIChatCompletionAdapter:
             await adapter.create_chat_completion(request, "tenant")
 
         agent_registry.get_agent.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_duplicate_agent_names_raise_ambiguous_model(self):
-        agent_service = MagicMock()
-        agent_service.get_agents.return_value = [
-            SimpleNamespace(id="agent-1", agent_name="dup", agent_type="test_echo"),
-            SimpleNamespace(id="agent-2", agent_name="dup", agent_type="test_echo"),
-        ]
-        adapter = OpenAIChatCompletionAdapter(agent_service, MagicMock(), MagicMock())
-        request = ChatCompletionRequest(
-            model="dup", messages=[{"role": "user", "content": "hello"}]
-        )
-
-        with pytest.raises(OpenAIRequestError) as error:
-            await adapter.create_chat_completion(request, "tenant")
-
-        assert error.value.param == "model"
-        assert error.value.code == "model_not_unique"
 
 
 class TestOpenAIChatCompletionsEndpoint:

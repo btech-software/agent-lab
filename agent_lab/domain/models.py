@@ -4,10 +4,12 @@ from sqlalchemy import (
     Column,
     Enum,
     ForeignKey,
+    Index,
     LargeBinary,
     String,
     Text,
     JSON,
+    text,
 )
 from sqlalchemy.orm import relationship
 
@@ -18,6 +20,14 @@ message_role = Enum("assistant", "human", name="message_role")
 
 class Agent(Base):
     __tablename__ = "agents"
+    __table_args__ = (
+        Index(
+            "uq_agents_active_agent_name",
+            "agent_name",
+            unique=True,
+            postgresql_where=text("is_active"),
+        ),
+    )
 
     id = Column(String, primary_key=True)
     created_at = Column(TIMESTAMP)
