@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import ValidationError
 
+from agent_lab.services.stream_context import bind_stream_id
 from agent_lab.services.tasks import TaskNotificationService, TaskProgress
 
 
@@ -83,6 +84,92 @@ class TestTaskNotificationService:
         mock_client.publish.assert_called_once_with(
             "task_updates", tp.model_dump_json()
         )
+
+    @patch("agent_lab.services.tasks.redis.StrictRedis.from_url")
+    def test_publish_update_includes_bound_stream_id(self, mock_redis_from_url):
+        mock_client = MagicMock()
+        mock_redis_from_url.return_value = mock_client
+
+        service = TaskNotificationService(redis_url="redis://localhost:6379")
+        tp = TaskProgress(agent_id="a", status="completed")
+
+        with bind_stream_id("stream-1"):
+            service.publish_update(tp)
+
+        mock_client.publish.assert_called_once_with(
+            "task_updates",
+            tp.model_copy(update={"stream_id": "stream-1"}).model_dump_json(),
+        )
+        assert '"stream_id":"stream-1"' in mock_client.publish.call_args[0][1]
+
+    @patch("agent_lab.services.tasks.redis.StrictRedis.from_url")
+    def test_publish_update_keeps_explicit_stream_id(self, mock_redis_from_url):
+        mock_client = MagicMock()
+        mock_redis_from_url.return_value = mock_client
+
+        service = TaskNotificationService(redis_url="redis://localhost:6379")
+        tp = TaskProgress(agent_id="a", status="completed", stream_id="explicit")
+
+        with bind_stream_id("stream-1"):
+            service.publish_update(tp)
+
+        assert '"stream_id":"explicit"' in mock_client.publish.call_args[0][1]
+
+    @patch("agent_lab.services.tasks.redis.StrictRedis.from_url")
+    def test_publish_delta_noop_without_bound_stream(self, mock_redis_from_url):
+        mock_client = MagicMock()
+        mock_redis_from_url.return_value = mock_client
+
+        service = TaskNotificationService(redis_url="redis://localhost:6379")
+        service.publish_delta("agent-1", "hi")
+
+        mock_client.publish.assert_not_called()
+
+    @patch("agent_lab.services.tasks.redis.StrictRedis.from_url")
+    def test_publish_delta_publishes_inside_bound_stream(self, mock_redis_from_url):
+        mock_client = MagicMock()
+        mock_redis_from_url.return_value = mock_client
+
+        service = TaskNotificationService(redis_url="redis://localhost:6379")
+        with bind_stream_id("stream-1"):
+            service.publish_delta("agent-1", "hi")
+
+        message = mock_client.publish.call_args[0][1]
+        assert '"status":"in_progress"' in message
+        assert '"delta":"hi"' in message
+        assert '"stream_id":"stream-1"' in message
+        assert '"agent_id":"agent-1"' in message
+
+    @patch("agent_lab.services.tasks.redis.StrictRedis.from_url")
+    def test_get_message_delegates_to_pubsub(self, mock_redis_from_url):
+        mock_client = MagicMock()
+        mock_pubsub = MagicMock()
+        mock_pubsub.get_message.return_value = {"type": "message", "data": b"x"}
+        mock_client.pubsub.return_value = mock_pubsub
+        mock_redis_from_url.return_value = mock_client
+
+        service = TaskNotificationService(redis_url="redis://localhost:6379")
+        result = service.get_message(timeout=0.25)
+
+        mock_pubsub.get_message.assert_called_once_with(
+            ignore_subscribe_messages=True, timeout=0.25
+        )
+        assert result == {"type": "message", "data": b"x"}
+
+    @patch("agent_lab.services.tasks.redis.StrictRedis.from_url")
+    def test_close_skips_unsubscribe_when_not_subscribed(self, mock_redis_from_url):
+        mock_client = MagicMock()
+        mock_pubsub = MagicMock()
+        mock_pubsub.subscribed = False
+        mock_client.pubsub.return_value = mock_pubsub
+        mock_redis_from_url.return_value = mock_client
+
+        service = TaskNotificationService(redis_url="redis://localhost:6379")
+        service.close()
+
+        mock_pubsub.unsubscribe.assert_not_called()
+        mock_pubsub.close.assert_called_once()
+        mock_client.close.assert_called_once()
 
     @patch("agent_lab.services.tasks.redis.StrictRedis.from_url")
     def test_subscribe(self, mock_redis_from_url):
