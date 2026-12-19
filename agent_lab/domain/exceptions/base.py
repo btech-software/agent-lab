@@ -10,6 +10,11 @@ class NotFoundError(HTTPException):
         )
 
 
+class ConflictError(HTTPException):
+    def __init__(self, detail: str):
+        super().__init__(status_code=409, detail=detail)
+
+
 class InvalidFieldError(HTTPException):
     def __init__(self, field_name, reason):
         super().__init__(

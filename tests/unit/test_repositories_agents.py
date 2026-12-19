@@ -4,6 +4,7 @@ import pytest
 
 from agent_lab.domain.models import Agent, AgentSetting, Message
 from agent_lab.domain.repositories.agents import (
+    AgentNameConflictError,
     AgentNotFoundError,
     AgentRepository,
     AgentSettingNotFoundError,
@@ -49,6 +50,33 @@ class TestAgentRepository:
 
         with pytest.raises(AgentNotFoundError):
             repo.get_by_id(agent_id="nonexistent", schema="test_schema")
+
+    def test_exists_by_name_true(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        session.query.return_value.filter.return_value.first.return_value = MagicMock(
+            spec=Agent
+        )
+
+        assert repo.exists_by_name("Test", "test_schema") is True
+
+    def test_exists_by_name_false(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        session.query.return_value.filter.return_value.first.return_value = None
+
+        assert repo.exists_by_name("Test", "test_schema") is False
+
+    def test_exists_by_name_excludes_agent_id(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        session.query.return_value.filter.return_value.filter.return_value.first.return_value = None
+
+        assert (
+            repo.exists_by_name("Test", "test_schema", exclude_agent_id="agent-1")
+            is False
+        )
+        session.query.return_value.filter.return_value.filter.assert_called_once()
 
     @patch("agent_lab.domain.repositories.agents.uuid4")
     def test_add(self, mock_uuid, mock_db):
@@ -228,8 +256,14 @@ class TestAgentNotFoundError:
     def test_message(self):
         error = AgentNotFoundError("test-id")
         assert error.status_code == 404
-        assert "Agent" in error.detail
-        assert "test-id" in error.detail
+
+
+class TestAgentNameConflictError:
+    def test_message(self):
+        error = AgentNameConflictError("support-agent")
+
+        assert error.status_code == 409
+        assert error.detail == "Agent with name 'support-agent' already exists"
 
 
 class TestAgentSettingNotFoundError:

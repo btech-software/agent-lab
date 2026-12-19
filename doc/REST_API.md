@@ -136,8 +136,9 @@ configuration.
 
 ## Request examples
 
-**Create an agent instance** — `agent_name` accepts `[a-zA-Z0-9_-]`;
-`agent_type` must be a registered type; `language_model_id` is optional:
+**Create an agent instance** — `agent_name` accepts `[a-zA-Z0-9_-]` and must be
+unique among active agents (`409 Conflict` if already used); `agent_type` must
+be a registered type; `language_model_id` is optional:
 
 ```bash
 curl -s -X POST http://localhost:18000/agents/create \
