@@ -22,6 +22,7 @@ from agent_lab.infrastructure.metrics.tracing_backends import (
     LangfuseTracingBackend,
     LangWatchTracingBackend,
 )
+from agent_lab.interface.api.openai.adapter import OpenAIChatCompletionAdapter
 from agent_lab.interface.mcp.prompt_registry import PromptRegistry
 from agent_lab.interface.mcp.user_prompt_resolver import UserPromptResolver
 from agent_lab.services.agent_settings import AgentSettingService
@@ -46,6 +47,7 @@ class Container(containers.DeclarativeContainer):
             "agent_lab.interface.api.integrations.endpoints",
             "agent_lab.interface.api.language_models.endpoints",
             "agent_lab.interface.api.messages.endpoints",
+            "agent_lab.interface.api.openai.endpoints",
         ]
     )
 
@@ -178,6 +180,13 @@ class Container(containers.DeclarativeContainer):
     # (providers.Self() resolves to the base class under subclassing, so it
     # cannot be used here).
     agent_registry = providers.Singleton(AgentRegistry)
+
+    openai_chat_completion_adapter = providers.Factory(
+        OpenAIChatCompletionAdapter,
+        agent_service=agent_service,
+        agent_registry=agent_registry,
+        message_service=message_service,
+    )
 
     user_prompt_resolver = providers.Singleton(
         UserPromptResolver,

@@ -155,6 +155,7 @@ def _builtin_router_mounts() -> List[RouterMount]:
         router as language_models_router,
     )
     from agent_lab.interface.api.messages.endpoints import router as messages_router
+    from agent_lab.interface.api.openai.endpoints import router as openai_router
     from agent_lab.interface.api.status.endpoints import router as status_router
 
     return [
@@ -164,6 +165,7 @@ def _builtin_router_mounts() -> List[RouterMount]:
         RouterMount(integrations_router, "/integrations", ["integrations"]),
         RouterMount(language_models_router, "/llms", ["llms"]),
         RouterMount(messages_router, "/messages", ["messages"]),
+        RouterMount(openai_router, "/v1", ["openai"]),
         RouterMount(status_router, "/status", ["status"]),
     ]
 
