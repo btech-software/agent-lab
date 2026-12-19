@@ -196,6 +196,7 @@ class Container(containers.DeclarativeContainer):
         agent_service=agent_service,
         agent_registry=agent_registry,
         message_service=message_service,
+        task_notification_service=task_notification_service,
     )
 
     openai_models_adapter = providers.Factory(

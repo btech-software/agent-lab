@@ -96,7 +96,7 @@ class TestOpenAIChatCompletionAdapter:
             agent_id="agent-id-1",
         )
         adapter = OpenAIChatCompletionAdapter(
-            agent_service, agent_registry, message_service
+            agent_service, agent_registry, message_service, MagicMock()
         )
         request = ChatCompletionRequest(
             model="agent-one",
@@ -156,7 +156,7 @@ class TestOpenAIChatCompletionAdapter:
         message_service = MagicMock()
         message_service.create_message.return_value = SimpleNamespace(id="human-1")
         adapter = OpenAIChatCompletionAdapter(
-            agent_service, agent_registry, message_service
+            agent_service, agent_registry, message_service, MagicMock()
         )
         request = ChatCompletionRequest(
             model="agent-one", messages=[{"role": "user", "content": "hello"}]
@@ -176,7 +176,9 @@ class TestOpenAIChatCompletionAdapter:
 
     @pytest.mark.asyncio
     async def test_rejects_messages_without_user_text(self):
-        adapter = OpenAIChatCompletionAdapter(MagicMock(), MagicMock(), MagicMock())
+        adapter = OpenAIChatCompletionAdapter(
+            MagicMock(), MagicMock(), MagicMock(), MagicMock()
+        )
         request = ChatCompletionRequest(
             model="agent-1",
             messages=[{"role": "system", "content": "only instructions"}],
@@ -213,7 +215,7 @@ class TestOpenAIChatCompletionAdapter:
             ),
         ]
         adapter = OpenAIChatCompletionAdapter(
-            agent_service, agent_registry, message_service
+            agent_service, agent_registry, message_service, MagicMock()
         )
         request = ChatCompletionRequest(
             model="agent-one",
@@ -253,7 +255,7 @@ class TestOpenAIChatCompletionAdapter:
             ),
         ]
         adapter = OpenAIChatCompletionAdapter(
-            agent_service, agent_registry, message_service
+            agent_service, agent_registry, message_service, MagicMock()
         )
         request = ChatCompletionRequest(
             model="agent-one",
@@ -304,7 +306,7 @@ class TestOpenAIChatCompletionAdapter:
             ),
         ]
         adapter = OpenAIChatCompletionAdapter(
-            agent_service, agent_registry, message_service
+            agent_service, agent_registry, message_service, MagicMock()
         )
         processed = SimpleNamespace(
             message_content="ok",
@@ -345,7 +347,7 @@ class TestOpenAIChatCompletionAdapter:
         )
         agent_registry = MagicMock()
         adapter = OpenAIChatCompletionAdapter(
-            agent_service, agent_registry, MagicMock()
+            agent_service, agent_registry, MagicMock(), MagicMock()
         )
         request = ChatCompletionRequest(
             model="missing-agent", messages=[{"role": "user", "content": "hello"}]
