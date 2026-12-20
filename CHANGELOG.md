@@ -2,6 +2,103 @@
 
 <!-- version list -->
 
+## v1.19.0 (2026-12-20)
+
+### Bug Fixes
+
+- Harden OpenAI streaming cleanup and shared rate limiter
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Offload OpenAI rate limiter checks off the event loop
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Redact provider details from OpenAI 5xx responses
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Roll back all multi-choice messages and tolerate malformed usage
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Share OpenAI rate limiter via singleton provider
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+### Build System
+
+- **deps**: Bump filelock from 3.32.7 to 4.3.0
+  ([#449](https://github.com/btech-software/agent-lab/pull/449),
+  [`836460a`](https://github.com/btech-software/agent-lab/commit/836460a518ae980f05bef92f4f812fe9d49307a1))
+
+- **deps**: Bump langwatch from 1.4.0 to 2.2.0
+  ([#452](https://github.com/btech-software/agent-lab/pull/452),
+  [`ba6a9fc`](https://github.com/btech-software/agent-lab/commit/ba6a9fc71ad42111f309ceec8daad0d6144ebb18))
+
+### Features
+
+- Add per-tenant rate limits to the OpenAI adapter
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Add stream correlation and Redis pubsub delta updates
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Adjusts gitignore ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Bound OpenAI request inputs and return OpenAI 413 errors
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Completions api adapter ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Enforce active agent-name uniqueness at the database boundary
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Models api adapter ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Openai api adapter adjusts ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- OpenAI completions adapter ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Publish incremental agent deltas for streaming runs
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Serve OpenAI SSE from the pubsub streaming iterator
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Stream OpenAI chat completions from Redis pubsub updates
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Unique name enforcing ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+### Testing
+
+- Add OpenAI endpoint integration coverage
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Consolidate OpenAI model coverage and clean notebook artifacts
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+- Cover OpenAI tenant isolation and document streaming limits
+  ([#457](https://github.com/btech-software/agent-lab/pull/457),
+  [`97ae3ce`](https://github.com/btech-software/agent-lab/commit/97ae3ce608823de3337e1bc86b06ed112910be2d))
+
+
 ## v1.18.2 (2026-12-16)
 
 ### Bug Fixes
