@@ -1,9 +1,11 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from agent_lab.domain.models import Agent, AgentSetting, Message
 from agent_lab.domain.repositories.agents import (
+    AgentNameConflictError,
     AgentNotFoundError,
     AgentRepository,
     AgentSettingNotFoundError,
@@ -50,6 +52,51 @@ class TestAgentRepository:
         with pytest.raises(AgentNotFoundError):
             repo.get_by_id(agent_id="nonexistent", schema="test_schema")
 
+    def test_get_by_name_found(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        agent = MagicMock(spec=Agent)
+        session.query.return_value.filter.return_value.first.return_value = agent
+
+        result = repo.get_by_name(agent_name="Test", schema="test_schema")
+
+        assert result is agent
+
+    def test_get_by_name_not_found(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        session.query.return_value.filter.return_value.first.return_value = None
+
+        with pytest.raises(AgentNotFoundError):
+            repo.get_by_name(agent_name="Missing", schema="test_schema")
+
+    def test_exists_by_name_true(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        session.query.return_value.filter.return_value.first.return_value = MagicMock(
+            spec=Agent
+        )
+
+        assert repo.exists_by_name("Test", "test_schema") is True
+
+    def test_exists_by_name_false(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        session.query.return_value.filter.return_value.first.return_value = None
+
+        assert repo.exists_by_name("Test", "test_schema") is False
+
+    def test_exists_by_name_excludes_agent_id(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        session.query.return_value.filter.return_value.filter.return_value.first.return_value = None
+
+        assert (
+            repo.exists_by_name("Test", "test_schema", exclude_agent_id="agent-1")
+            is False
+        )
+        session.query.return_value.filter.return_value.filter.assert_called_once()
+
     @patch("agent_lab.domain.repositories.agents.uuid4")
     def test_add(self, mock_uuid, mock_db):
         db, session = mock_db
@@ -66,6 +113,23 @@ class TestAgentRepository:
         session.add.assert_called_once()
         session.commit.assert_called_once()
         session.refresh.assert_called_once()
+
+    @patch("agent_lab.domain.repositories.agents.uuid4")
+    def test_add_integrity_error_raises_conflict(self, mock_uuid, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        mock_uuid.return_value = "generated-uuid"
+        session.commit.side_effect = IntegrityError("INSERT", {}, Exception("unique"))
+
+        with pytest.raises(AgentNameConflictError):
+            repo.add(
+                agent_name="Test Agent",
+                agent_type="echo",
+                language_model_id="lm-1",
+                schema="test_schema",
+            )
+
+        session.rollback.assert_called_once()
 
     def test_update_agent_found(self, mock_db):
         db, session = mock_db
@@ -116,6 +180,23 @@ class TestAgentRepository:
         )
 
         assert agent.agent_summary == "original"
+
+    def test_update_agent_integrity_error_raises_conflict(self, mock_db):
+        db, session = mock_db
+        repo = AgentRepository(db=db)
+        agent = MagicMock(spec=Agent)
+        session.query.return_value.filter.return_value.first.return_value = agent
+        session.commit.side_effect = IntegrityError("UPDATE", {}, Exception("unique"))
+
+        with pytest.raises(AgentNameConflictError):
+            repo.update_agent(
+                agent_id="agent-1",
+                agent_name="Updated",
+                language_model_id="lm-2",
+                schema="test_schema",
+            )
+
+        session.rollback.assert_called_once()
 
     def test_delete_by_id_found(self, mock_db):
         db, session = mock_db
@@ -230,6 +311,14 @@ class TestAgentNotFoundError:
         assert error.status_code == 404
         assert "Agent" in error.detail
         assert "test-id" in error.detail
+
+
+class TestAgentNameConflictError:
+    def test_message(self):
+        error = AgentNameConflictError("support-agent")
+
+        assert error.status_code == 409
+        assert error.detail == "Agent with name 'support-agent' already exists"
 
 
 class TestAgentSettingNotFoundError:

@@ -22,6 +22,8 @@ from agent_lab.infrastructure.metrics.tracing_backends import (
     LangfuseTracingBackend,
     LangWatchTracingBackend,
 )
+from agent_lab.interface.api.openai.adapter import OpenAIChatCompletionAdapter
+from agent_lab.interface.api.openai.models_adapter import OpenAIModelsAdapter
 from agent_lab.interface.mcp.prompt_registry import PromptRegistry
 from agent_lab.interface.mcp.user_prompt_resolver import UserPromptResolver
 from agent_lab.services.agent_settings import AgentSettingService
@@ -34,7 +36,16 @@ from agent_lab.services.integrations import IntegrationService
 from agent_lab.services.language_model_settings import LanguageModelSettingService
 from agent_lab.services.language_models import LanguageModelService
 from agent_lab.services.messages import MessageService
+from agent_lab.services.openai_rate_limiter import OpenAIRateLimiter
 from agent_lab.services.tasks import TaskNotificationService
+
+
+def _build_openai_rate_limiter(config: dict) -> OpenAIRateLimiter:
+    rate_limit = config.get("rate_limit") or {}
+    return OpenAIRateLimiter(
+        enabled=rate_limit.get("enabled", True),
+        storage_uri=rate_limit.get("storage_uri") or config["broker"]["url"],
+    )
 
 
 class Container(containers.DeclarativeContainer):
@@ -46,6 +57,7 @@ class Container(containers.DeclarativeContainer):
             "agent_lab.interface.api.integrations.endpoints",
             "agent_lab.interface.api.language_models.endpoints",
             "agent_lab.interface.api.messages.endpoints",
+            "agent_lab.interface.api.openai.endpoints",
         ]
     )
 
@@ -178,6 +190,21 @@ class Container(containers.DeclarativeContainer):
     # (providers.Self() resolves to the base class under subclassing, so it
     # cannot be used here).
     agent_registry = providers.Singleton(AgentRegistry)
+
+    openai_chat_completion_adapter = providers.Factory(
+        OpenAIChatCompletionAdapter,
+        agent_service=agent_service,
+        agent_registry=agent_registry,
+        message_service=message_service,
+        task_notification_service=task_notification_service,
+    )
+
+    openai_models_adapter = providers.Factory(
+        OpenAIModelsAdapter,
+        agent_service=agent_service,
+    )
+
+    openai_rate_limiter = providers.Singleton(_build_openai_rate_limiter, config=config)
 
     user_prompt_resolver = providers.Singleton(
         UserPromptResolver,

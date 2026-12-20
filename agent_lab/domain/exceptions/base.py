@@ -10,6 +10,11 @@ class NotFoundError(HTTPException):
         )
 
 
+class ConflictError(HTTPException):
+    def __init__(self, detail: str):
+        super().__init__(status_code=409, detail=detail)
+
+
 class InvalidFieldError(HTTPException):
     def __init__(self, field_name, reason):
         super().__init__(
@@ -74,3 +79,8 @@ class IdentityProviderError(HTTPException):
 class UnsupportedFileTypeError(HTTPException):
     def __init__(self, reason: str):
         super().__init__(status_code=415, detail=f"Unsupported file: {reason}")
+
+
+class RateLimitExceededError(HTTPException):
+    def __init__(self, detail: str = "Rate limit exceeded"):
+        super().__init__(status_code=429, detail=detail)

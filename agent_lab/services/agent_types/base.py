@@ -65,6 +65,7 @@ from agent_lab.services.endpoint_guard import validate_integration_endpoint
 from agent_lab.services.integrations import IntegrationService
 from agent_lab.services.language_model_settings import LanguageModelSettingService
 from agent_lab.services.language_models import LanguageModelService
+from agent_lab.services.stream_context import current_stream_id
 from agent_lab.services.tasks import TaskNotificationService, TaskProgress
 
 
@@ -348,6 +349,35 @@ class AgentBase(ABC):
     @abstractmethod
     def process_message(self, message_request: MessageRequest, schema: str) -> Message:
         pass
+
+    def invoke_workflow(
+        self, workflow, inputs: dict, config: dict, agent_id: str
+    ) -> dict:
+        if current_stream_id() is None:
+            return workflow.invoke(inputs, config)
+        for chunk, _metadata in workflow.stream(inputs, config, stream_mode="messages"):
+            text = self._chunk_text(chunk)
+            if text:
+                self.task_notification_service.publish_delta(agent_id, text)
+        return workflow.get_state(config).values
+
+    def _chunk_text(self, chunk) -> str:
+        content = getattr(chunk, "content", "")
+        if isinstance(content, str):
+            return content
+        if not isinstance(content, list):
+            return ""
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif (
+                isinstance(block, dict)
+                and block.get("type") == "text"
+                and isinstance(block.get("text"), str)
+            ):
+                parts.append(block["text"])
+        return "".join(parts)
 
     def format_response(self, workflow_state: MessagesState) -> (str, dict):
         response_data = {
@@ -727,7 +757,7 @@ class WorkflowAgentBase(AgentBase, ABC):
             )
         )
 
-        workflow_result = workflow.invoke(inputs, config)
+        workflow_result = self.invoke_workflow(workflow, inputs, config, agent_id)
         self.logger.info(f"Agent[{agent_id}] -> Result -> {workflow_result}")
         response_content, response_data = self.format_response(workflow_result)
 

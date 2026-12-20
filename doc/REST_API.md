@@ -81,6 +81,31 @@ against the [registry](DEV_GUIDE.md#register-the-agent-with-discoverable_agent).
 | GET | `/messages/{message_id}` | Get expanded message details (replies, attachment) |
 | DELETE | `/messages/delete/{message_id}` | Delete a message |
 
+### OpenAI-compatible chat completions
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/v1/models` | List configured agents as OpenAI model objects |
+| POST | `/v1/chat/completions` | OpenAI Chat Completions adapter over an agent's post-message flow |
+
+`GET /v1/models` exposes each configured agent as an OpenAI model whose `id` is
+the active agent name for the caller's tenant. `model` in a chat completion
+request is that active agent name; creating an agent with a duplicate active name
+returns `409 Conflict`. The chat endpoint returns OpenAI `chat.completion` (or
+`chat.completion.chunk` SSE when `stream: true`) payloads and OpenAI-style error
+objects; standard request fields are accepted, while generation options stay with
+the agent and language-model configuration.
+
+- Both `/v1/models` and `/v1/chat/completions` enforce per-tenant rate limits.
+- Streaming consumes Redis pub/sub task updates and emits SSE `chat.completion.chunk`
+  events followed by a final `data: [DONE]` event.
+- OpenAI error envelopes use `413 request_too_large` when the request body exceeds
+  the `/v1` body limit and `429 rate_limit_exceeded` when the tenant rate limit is
+  exhausted.
+- Only `system`/`developer` instructions and the latest `user` message are submitted
+  to the agent; conversation history is persisted server-side by the agent
+  checkpointer.
+
 ### Language models
 
 | Method | Endpoint | Description |
@@ -122,8 +147,9 @@ against the [registry](DEV_GUIDE.md#register-the-agent-with-discoverable_agent).
 
 ## Request examples
 
-**Create an agent instance** — `agent_name` accepts `[a-zA-Z0-9_-]`;
-`agent_type` must be a registered type; `language_model_id` is optional:
+**Create an agent instance** — `agent_name` accepts `[a-zA-Z0-9_-]` and must be
+unique among active agents (`409 Conflict` if already used); `agent_type` must
+be a registered type; `language_model_id` is optional:
 
 ```bash
 curl -s -X POST http://localhost:18000/agents/create \
@@ -148,6 +174,18 @@ curl -s -X POST http://localhost:18000/messages/post \
         "message_role": "human",
         "message_content": "Summarize the attached report.",
         "attachment_id": null
+      }' | jq
+```
+
+**Chat completion via the OpenAI adapter** — use the agent name as `model`:
+
+```bash
+curl -s -X POST http://localhost:18000/v1/chat/completions \
+  -H "Authorization: Bearer not-applicable" \
+  -H "Content-Type: application/json" \
+  -d '{
+        "model": "support-agent-1",
+        "messages": [{"role": "user", "content": "Summarize the attached report."}]
       }' | jq
 ```
 

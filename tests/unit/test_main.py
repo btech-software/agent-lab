@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from agent_lab.app_factory import (
     DEFAULT_MAX_BODY_BYTES,
+    OPENAI_CHAT_MAX_BODY_BYTES,
     UPLOAD_MAX_BODY_BYTES,
     RouterMount,
     _setup_spa_fallback,
@@ -242,6 +243,51 @@ class TestMaxBodySize:
             "/attachments/upload", content=b"x" * (10 * 1024 * 1024)
         )
         assert response.status_code == 200
+
+    def test_openai_body_limit_returns_openai_413_envelope(self):
+        config = {"broker": {"url": "memory://"}, "rate_limit": {"enabled": False}}
+        container = MagicMock()
+        container.config.return_value = config
+        application = self._build(FastAPI())
+        application.add_api_route(
+            "/v1/chat/completions",
+            lambda request: {"ok": True},
+            methods=["POST"],
+        )
+        setup_middleware(container, application)
+        response = TestClient(application).post(
+            "/v1/chat/completions",
+            content=b"x" * (OPENAI_CHAT_MAX_BODY_BYTES + 1),
+        )
+        assert response.status_code == 413
+        assert response.json() == {
+            "error": {
+                "message": (
+                    "Request body exceeds the maximum allowed size of "
+                    f"{OPENAI_CHAT_MAX_BODY_BYTES} bytes"
+                ),
+                "type": "invalid_request_error",
+                "param": None,
+                "code": "request_too_large",
+            }
+        }
+
+    def test_non_v1_body_limit_keeps_detail_shape(self):
+        config = {"broker": {"url": "memory://"}, "rate_limit": {"enabled": False}}
+        container = MagicMock()
+        container.config.return_value = config
+        application = self._build(FastAPI())
+        setup_middleware(container, application)
+        response = TestClient(application).post(
+            "/echo", content=b"x" * (DEFAULT_MAX_BODY_BYTES + 1)
+        )
+        assert response.status_code == 413
+        assert response.json() == {
+            "detail": (
+                "Request body exceeds the maximum allowed size of "
+                f"{DEFAULT_MAX_BODY_BYTES} bytes"
+            )
+        }
 
     def test_413_carries_security_headers(self):
         config = {"broker": {"url": "memory://"}, "rate_limit": {"enabled": False}}

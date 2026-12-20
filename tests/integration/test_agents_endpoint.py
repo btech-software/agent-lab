@@ -207,6 +207,30 @@ class TestAgentsEndpoints:
         assert error_response.status_code == 400
 
     @pytest.mark.asyncio
+    async def test_create_duplicate_agent_name_conflict(self, client):
+        # given
+        create_response = self._create_agent(client)
+        created_agent = create_response.json()
+
+        # when
+        duplicate_response = client.post(
+            url="/agents/create",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            json={
+                "language_model_id": created_agent["language_model_id"],
+                "agent_type": created_agent["agent_type"],
+                "agent_name": created_agent["agent_name"],
+            },
+        )
+
+        # then
+        assert duplicate_response.status_code == 409
+        assert (
+            duplicate_response.json()["detail"]
+            == f"Agent with name '{created_agent['agent_name']}' already exists"
+        )
+
+    @pytest.mark.asyncio
     async def test_create_invalid_language_model_not_found(self, client):
         # given
         language_model_id = "an_invalid_language_model_id"
@@ -285,7 +309,7 @@ class TestAgentsEndpoints:
             headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
             json={
                 "agent_id": agent_id,
-                "agent_name": "a_modified_name",
+                "agent_name": f"agent-{uuid4()}",
                 "language_model_id": "not_existing_language_model_id",
             },
         )
@@ -315,11 +339,36 @@ class TestAgentsEndpoints:
         assert update_response.status_code == 400
 
     @pytest.mark.asyncio
+    async def test_update_duplicate_agent_name_conflict(self, client):
+        # given
+        first_agent = self._create_agent(client).json()
+        second_agent = self._create_agent(client).json()
+
+        # when
+        update_response = client.post(
+            url="/agents/update",
+            headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
+            json={
+                "agent_id": second_agent["id"],
+                "agent_name": first_agent["agent_name"],
+                "language_model_id": second_agent["language_model_id"],
+            },
+        )
+
+        # then
+        assert update_response.status_code == 409
+        assert (
+            update_response.json()["detail"]
+            == f"Agent with name '{first_agent['agent_name']}' already exists"
+        )
+
+    @pytest.mark.asyncio
     async def test_update_success(self, client):
         # given
         create_response = self._create_agent(client)
         agent_id = create_response.json()["id"]
         language_model_id = create_response.json()["language_model_id"]
+        new_name = f"agent-{uuid4()}"
 
         # when
         update_response = client.post(
@@ -327,7 +376,7 @@ class TestAgentsEndpoints:
             headers={"Authorization": f"Bearer {os.getenv('ACCESS_TOKEN')}"},
             json={
                 "agent_id": agent_id,
-                "agent_name": "a_modified_name",
+                "agent_name": new_name,
                 "language_model_id": language_model_id,
             },
         )
@@ -335,7 +384,7 @@ class TestAgentsEndpoints:
         # then
         assert update_response.status_code == 200
         assert "id" in update_response.json()
-        assert update_response.json()["agent_name"] == "a_modified_name"
+        assert update_response.json()["agent_name"] == new_name
 
     @pytest.mark.asyncio
     async def test_update_setting_not_found(self, client):

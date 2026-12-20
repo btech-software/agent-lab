@@ -193,7 +193,7 @@ async def get_by_id(
     4. Send messages to the agent using `post_message`.
 
     Parameters (JSON body):
-    - `agent_name`: Alphanumeric name with hyphens or underscores.
+    - `agent_name`: Alphanumeric name with hyphens or underscores. Must be unique among active agents.
     - `agent_type`: One of the available agent types listed above.
     - `language_model_id`: ID of an existing language model.
     """,
@@ -231,6 +231,16 @@ async def get_by_id(
                 "application/json": {
                     "example": {
                         "detail": "Language model with ID 'lm_abc123' not found"
+                    }
+                }
+            },
+        },
+        409: {
+            "description": "Agent name already exists",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "Agent with name 'content-analyzer' already exists"
                     }
                 }
             },
@@ -306,7 +316,7 @@ async def remove(
 
     Parameters (JSON body):
     - `agent_id`: The unique identifier of the agent to update.
-    - `agent_name`: New alphanumeric name with hyphens or underscores.
+    - `agent_name`: New alphanumeric name with hyphens or underscores. Must be unique among active agents.
     - `language_model_id`: ID of the new language model to link.
     - `agent_summary` (optional): Updated description of the agent.
     """,
@@ -342,6 +352,16 @@ async def remove(
                 "application/json": {
                     "example": {
                         "detail": "Field agent_name is invalid, reason: contains invalid characters"
+                    }
+                }
+            },
+        },
+        409: {
+            "description": "Agent name already exists",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "detail": "Agent with name 'updated-analyzer' already exists"
                     }
                 }
             },
